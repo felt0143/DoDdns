@@ -34,7 +34,10 @@ if (probeRequested)
     }
 }
 
-using HttpClient httpClient = new();
+using HttpClient httpClient = new(new SocketsHttpHandler
+{
+    PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+});
 builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, healthPort));
 
 builder.Logging.ClearProviders();

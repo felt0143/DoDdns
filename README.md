@@ -9,6 +9,8 @@ The public IP endpoint must use an absolute HTTPS URL and return a publicly rout
 
 HTTP response bodies are limited to 1 KiB for public IP lookups, 1 MiB per page of DNS records, and 64 KiB for DNS record updates. Oversized responses trigger the usual retry behavior. The HTTP request timeout covers reading the response body as well as receiving the response headers.
 
+The updater reuses HTTP connections for up to five minutes, then establishes new connections as needed. This allows long-running instances to pick up DNS changes for the public IP endpoint and DigitalOcean API.
+
 ## Configuration Requirements
 The following keys need to be set in one of the [C# generic host default configuration providers](https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host?tabs=appbuilder#host-builder-settings):
 

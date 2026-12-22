@@ -28,6 +28,8 @@ internal static class Updater
     /// </summary>
     public static async Task<DomainRecord> GetTargetDomainRecord(HttpClient httpClient, string accessToken, string targetDomain, string targetName, CancellationToken cancelToken)
     {
+        DomainRecord? targetRecord = null;
+
         for (var page = 1; ; page++)
         {
             using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records?type=A&per_page=200&page={page}");
@@ -38,15 +40,19 @@ internal static class Updater
 
             var responseText = await response.Content.ReadAsStringAsync(cancelToken);
             var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");
-            var targetRecord = domainRecordsResult.DomainRecords.FirstOrDefault(x => x.Type == "A" && string.Equals(x.Name, targetName, StringComparison.OrdinalIgnoreCase));
-            if (targetRecord != null)
+            foreach (var record in domainRecordsResult.DomainRecords.Where(x => x.Type == "A" && string.Equals(x.Name, targetName, StringComparison.OrdinalIgnoreCase)))
             {
-                return targetRecord;
+                if (targetRecord != null)
+                {
+                    throw new InvalidOperationException($"Multiple A records named '{targetName}' were found in domain '{targetDomain}'. Exactly one matching A record is required");
+                }
+
+                targetRecord = record;
             }
 
             if (string.IsNullOrEmpty(domainRecordsResult.Links?.Pages?.Next))
             {
-                throw new InvalidOperationException($"No A record named '{targetName}' was found in domain '{targetDomain}'");
+                return targetRecord ?? throw new InvalidOperationException($"No A record named '{targetName}' was found in domain '{targetDomain}'");
             }
         }
     }

@@ -3,6 +3,8 @@ Update an existing IPv4 (A) domain record managed by DigitalOcean. DoDdns suppor
 
 DoDdns compares the host's public IPv4 address to the current A record returned by the DigitalOcean API. This allows updates even when the target hostname cannot be resolved through public DNS or its cached DNS value is outdated.
 
+The target hostname must have exactly one A record. If multiple A records match, DoDdns skips the update and logs an error.
+
 ## Configuration Requirements
 The following keys need to be set in one of the [C# generic host default configuration providers](https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host?tabs=appbuilder#host-builder-settings):
 

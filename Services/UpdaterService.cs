@@ -35,7 +35,7 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
             {
                 await Update(stoppingToken);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
                 throw;
             }

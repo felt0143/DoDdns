@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Text.RegularExpressions;
 
 namespace DoDdns.Services;
 internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration) : BackgroundService
@@ -19,7 +20,12 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
     {
         var targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
         var targetHostName = NormalizeDnsName(configuration[TargetHostName], TargetHostName);
-        var accessToken = configuration[AccessToken] ?? throw new Exception($"{AccessToken} configuration required");
+        var accessToken = configuration[AccessToken];
+        if (string.IsNullOrWhiteSpace(accessToken) || !Regex.IsMatch(accessToken, @"\A[A-Za-z0-9._~+/-]+=*\z"))
+        {
+            throw new ArgumentException($"{AccessToken} must contain a valid bearer token without whitespace", AccessToken);
+        }
+
         if (!Uri.TryCreate(configuration[GetPublicIpUrl], UriKind.Absolute, out var getPublicIpUrl) ||
             getPublicIpUrl.Scheme != Uri.UriSchemeHttps)
         {

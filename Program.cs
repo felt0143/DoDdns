@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using HttpClient httpClient = new();
 var builder = Host.CreateApplicationBuilder(args);
 
+builder.Logging.ClearProviders();
 builder.Logging.AddConsole();
 builder.Services.AddSingleton(httpClient);
 builder.Services.AddHostedService<UpdaterService>();

@@ -20,7 +20,11 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
         var targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
         var targetHostName = NormalizeDnsName(configuration[TargetHostName], TargetHostName);
         var accessToken = configuration[AccessToken] ?? throw new Exception($"{AccessToken} configuration required");
-        var getPublicIpUrl = configuration[GetPublicIpUrl] ?? throw new Exception($"{GetPublicIpUrl} configuration required");
+        if (!Uri.TryCreate(configuration[GetPublicIpUrl], UriKind.Absolute, out var getPublicIpUrl) ||
+            getPublicIpUrl.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new ArgumentException($"{GetPublicIpUrl} must be an absolute HTTPS URL", GetPublicIpUrl);
+        }
 
         if (!double.TryParse(configuration[UpdatePeriodMinutes], out var updatePeriodMinutes))
         {

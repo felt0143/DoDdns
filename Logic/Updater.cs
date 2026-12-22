@@ -27,7 +27,7 @@ internal static class Updater
         IPNetwork.Parse("240.0.0.0/4")
     ];
 
-    public static async Task<IPAddress> GetHostIp(HttpClient httpClient, string getPublicIpUrl, CancellationToken cancelToken)
+    public static async Task<IPAddress> GetHostIp(HttpClient httpClient, Uri getPublicIpUrl, CancellationToken cancelToken)
     {
         using var response = await httpClient.GetAsync(getPublicIpUrl, cancelToken);
 

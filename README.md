@@ -5,7 +5,7 @@ DoDdns compares the host's public IPv4 address to the current A record returned 
 
 The target hostname must have exactly one A record. If multiple A records match, DoDdns skips the update and logs an error.
 
-The public IP endpoint must return a publicly routable IPv4 address in dotted-decimal notation. DoDdns rejects malformed responses and private, shared, loopback, link-local, documentation, multicast, and other non-public addresses.
+The public IP endpoint must use an absolute HTTPS URL and return a publicly routable IPv4 address in dotted-decimal notation. DoDdns rejects invalid endpoint URLs at startup, as well as malformed responses and private, shared, loopback, link-local, documentation, multicast, and other non-public addresses.
 
 ## Configuration Requirements
 The following keys need to be set in one of the [C# generic host default configuration providers](https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host?tabs=appbuilder#host-builder-settings):

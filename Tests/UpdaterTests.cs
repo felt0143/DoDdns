@@ -2,6 +2,7 @@ using DoDdns.Data;
 using DoDdns.Logic;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 
 namespace DoDdns.Tests;
 
@@ -48,6 +49,77 @@ public sealed class UpdaterTests
         using var client = new HttpClient(new StubHttpHandler(StubHttpHandler.Response(value)));
 
         await Assert.ThrowsAsync<FormatException>(() => Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetHostIp_RejectsOversizedResponse(bool unknownLength)
+    {
+        var response = ResponseWithLength(new string(' ', 1024) + "1.1.1.1", unknownLength);
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetHostIp_AcceptsResponseAtSizeLimit()
+    {
+        var response = ResponseWithLength("1.1.1.1".PadRight(1024), unknownLength: true);
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        var address = await Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken);
+
+        Assert.Equal("1.1.1.1", address.ToString());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetTargetDomainRecord_RejectsOversizedResponse(bool unknownLength)
+    {
+        var records = Records("""{"id":42,"type":"A","name":"shop","data":"8.8.8.8"}""");
+        var response = ResponseWithLength(records.PadRight(1024 * 1024 + 1), unknownLength);
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateDomainRecord_RejectsOversizedResponse(bool unknownLength)
+    {
+        var response = ResponseWithLength("{}".PadRight(64 * 1024 + 1), unknownLength);
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => Updater.UpdateDomainRecord(client, "test-token", "example.com",
+            new DomainRecord(42, "A", "shop", "8.8.8.8"), IPAddress.Parse("1.1.1.1"), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task RateLimit_DoesNotReadErrorResponseBody()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.TooManyRequests) { Content = new BlockingContent() };
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+        using var client = new HttpClient(new StubHttpHandler(response)) { Timeout = TimeSpan.FromSeconds(2) };
+
+        var exception = await Assert.ThrowsAsync<HttpRetryException>(() => Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken));
+
+        Assert.Equal(TimeSpan.FromSeconds(90), exception.RetryAfter);
+    }
+
+    [Fact]
+    public async Task GetHostIp_HttpClientTimeoutAppliesToResponseBody()
+    {
+        var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new BlockingContent() };
+        using var client = new HttpClient(new StubHttpHandler(response)) { Timeout = TimeSpan.FromMilliseconds(100) };
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Updater.GetHostIp(client, IpEndpoint, timeout.Token));
+
+        Assert.False(timeout.IsCancellationRequested);
     }
 
     [Fact]
@@ -186,4 +258,31 @@ public sealed class UpdaterTests
     internal static string Records(string records, bool hasNext = false) =>
         "{\"domain_records\":[" + records + "],\"links\":" +
         (hasNext ? "{\"pages\":{\"next\":\"https://api.digitalocean.com/v2/domains/example.com/records?page=2\"}}" : "{}") + "}";
+
+    private static HttpResponseMessage ResponseWithLength(string body, bool unknownLength) =>
+        new(HttpStatusCode.OK) { Content = unknownLength ? new UnknownLengthContent(body) : new StringContent(body) };
+
+    private sealed class UnknownLengthContent(string body) : ByteArrayContent(Encoding.UTF8.GetBytes(body))
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+    }
+
+    private sealed class BlockingContent : HttpContent
+    {
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+            return false;
+        }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken) =>
+            Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+    }
 }

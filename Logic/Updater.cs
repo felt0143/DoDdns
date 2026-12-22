@@ -8,6 +8,10 @@ using System.Text.Json;
 namespace DoDdns.Logic;
 internal static class Updater
 {
+    private const int PublicIpResponseLimit = 1024;
+    private const int DomainRecordsResponseLimit = 1024 * 1024; // Up to 200 records per page.
+    private const int PatchResponseLimit = 64 * 1024;
+
     // Non-globally reachable ranges from the IANA IPv4 Special-Purpose Address Registry, plus multicast.
     private static readonly IPNetwork[] NonPublicIpv4Networks =
     [
@@ -30,11 +34,8 @@ internal static class Updater
 
     public static async Task<IPAddress> GetHostIp(HttpClient httpClient, Uri getPublicIpUrl, CancellationToken cancelToken)
     {
-        using var response = await httpClient.GetAsync(getPublicIpUrl, cancelToken);
-
-        EnsureSuccessStatusCode(response);
-
-        var responseText = (await response.Content.ReadAsStringAsync(cancelToken)).Trim();
+        using HttpRequestMessage request = new(HttpMethod.Get, getPublicIpUrl);
+        var responseText = (await ReadResponse(httpClient, request, PublicIpResponseLimit, cancelToken)).Trim();
 
         if (!IPAddress.TryParse(responseText, out var address) ||
             address.AddressFamily != AddressFamily.InterNetwork ||
@@ -64,11 +65,7 @@ internal static class Updater
         {
             using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records?type=A&per_page=200&page={page}");
             request.Headers.Authorization = new("Bearer", accessToken);
-            using var response = await httpClient.SendAsync(request, cancelToken);
-
-            EnsureSuccessStatusCode(response);
-
-            var responseText = await response.Content.ReadAsStringAsync(cancelToken);
+            var responseText = await ReadResponse(httpClient, request, DomainRecordsResponseLimit, cancelToken);
             var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");
             foreach (var record in domainRecordsResult.DomainRecords.Where(x => x.Type == "A" && string.Equals(x.Name, targetName, StringComparison.OrdinalIgnoreCase)))
             {
@@ -97,13 +94,23 @@ internal static class Updater
         request.Headers.Authorization = new("Bearer", accessToken);
         PatchDomainRecordRequest patchDomainRecordRequest = new(newIpAddress.ToString());
         request.Content = new StringContent(JsonSerializer.Serialize(patchDomainRecordRequest), Encoding.UTF8, "application/json");
-        using var response = await httpClient.SendAsync(request, cancelToken);
-
-        EnsureSuccessStatusCode(response);
-
-        var responseText = await response.Content.ReadAsStringAsync(cancelToken);
+        var responseText = await ReadResponse(httpClient, request, PatchResponseLimit, cancelToken);
 
         Console.WriteLine(responseText);
+    }
+
+    private static async Task<string> ReadResponse(HttpClient httpClient, HttpRequestMessage request, int maximumBytes, CancellationToken cancelToken)
+    {
+        // ResponseHeadersRead avoids the default full-body buffering, but HttpClient.Timeout
+        // then only covers receipt of headers. Keep the same timeout for the body as well.
+        using var requestTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancelToken);
+        requestTimeout.CancelAfter(httpClient.Timeout);
+
+        using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, requestTimeout.Token);
+        EnsureSuccessStatusCode(response);
+
+        await response.Content.LoadIntoBufferAsync(maximumBytes, requestTimeout.Token);
+        return await response.Content.ReadAsStringAsync(requestTimeout.Token);
     }
 
     private static void EnsureSuccessStatusCode(HttpResponseMessage response)

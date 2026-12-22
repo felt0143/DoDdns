@@ -7,6 +7,8 @@ The target hostname must have exactly one A record. If multiple A records match,
 
 The public IP endpoint must use an absolute HTTPS URL and return a publicly routable IPv4 address in dotted-decimal notation. DoDdns rejects invalid endpoint URLs at startup, as well as malformed responses and private, shared, loopback, link-local, documentation, multicast, and other non-public addresses.
 
+HTTP response bodies are limited to 1 KiB for public IP lookups, 1 MiB per page of DNS records, and 64 KiB for DNS record updates. Oversized responses trigger the usual retry behavior. The HTTP request timeout covers reading the response body as well as receiving the response headers.
+
 ## Configuration Requirements
 The following keys need to be set in one of the [C# generic host default configuration providers](https://learn.microsoft.com/en-us/dotnet/core/extensions/generic-host?tabs=appbuilder#host-builder-settings):
 

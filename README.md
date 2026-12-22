@@ -20,6 +20,8 @@ The following keys need to be set in one of the [C# generic host default configu
 
 All five configuration values are required and validated at startup. Provide the access token without whitespace or a `Bearer` prefix. Use a period as the decimal separator for fractional update intervals (for example, `0.5` for 30 seconds).
 
+Command-line arguments can override configuration files and environment variables. For example, `dotnet run -- --UpdatePeriodMinutes=5` sets a five-minute update interval. Keep the access token in an environment variable or another secure configuration provider to avoid exposing it in command history or process arguments.
+
 ## Deploying with Docker
 Create a docker-compose.yml file in the target directory on your target machine. You can use example-docker-compose.yml as a reference.
 

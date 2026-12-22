@@ -8,7 +8,7 @@ using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
 namespace DoDdns.Services;
-internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration) : BackgroundService
+internal class UpdaterService : BackgroundService
 {
     private const string TargetDomain = "TargetDomain";
     private const string TargetHostName = "TargetHostName";
@@ -16,21 +16,34 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
     private const string GetPublicIpUrl = "GetPublicIpUrl";
     private const string UpdatePeriodMinutes = "UpdatePeriodMinutes";
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private readonly HttpClient httpClient;
+    private readonly ILogger<UpdaterService> logger;
+    private readonly string targetDomain;
+    private readonly string targetName;
+    private readonly string accessToken;
+    private readonly Uri getPublicIpUrl;
+    private readonly TimeSpan updatePeriod;
+
+    public UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration)
     {
-        var targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
+        this.httpClient = httpClient;
+        this.logger = logger;
+
+        targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
         var targetHostName = NormalizeDnsName(configuration[TargetHostName], TargetHostName);
         var accessToken = configuration[AccessToken];
         if (string.IsNullOrWhiteSpace(accessToken) || !Regex.IsMatch(accessToken, @"\A[A-Za-z0-9._~+/-]+=*\z"))
         {
             throw new ArgumentException($"{AccessToken} must contain a valid bearer token without whitespace", AccessToken);
         }
+        this.accessToken = accessToken;
 
         if (!Uri.TryCreate(configuration[GetPublicIpUrl], UriKind.Absolute, out var getPublicIpUrl) ||
             getPublicIpUrl.Scheme != Uri.UriSchemeHttps)
         {
             throw new ArgumentException($"{GetPublicIpUrl} must be an absolute HTTPS URL", GetPublicIpUrl);
         }
+        this.getPublicIpUrl = getPublicIpUrl;
 
         if (!double.TryParse(configuration[UpdatePeriodMinutes], NumberStyles.Float, CultureInfo.InvariantCulture, out var updatePeriodMinutes))
         {
@@ -47,9 +60,8 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
                 FormattableString.Invariant($"The update interval must be between {minimumPeriod.TotalMinutes} and {maximumPeriod.TotalMinutes} minutes"));
         }
 
-        var updatePeriod = TimeSpan.FromMinutes(updatePeriodMinutes);
+        updatePeriod = TimeSpan.FromMinutes(updatePeriodMinutes);
         var domainSuffix = $".{targetDomain}";
-        string targetName;
         if (targetHostName == targetDomain)
         {
             targetName = "@";
@@ -62,7 +74,10 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
         {
             throw new ArgumentException($"{TargetHostName} must be within {TargetDomain}", TargetHostName);
         }
+    }
 
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
         while (!stoppingToken.IsCancellationRequested)
         {
             var delayTask = Task.Delay(updatePeriod, stoppingToken);

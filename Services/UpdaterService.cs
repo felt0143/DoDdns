@@ -32,9 +32,9 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
             throw new ArgumentException($"{GetPublicIpUrl} must be an absolute HTTPS URL", GetPublicIpUrl);
         }
 
-        if (!double.TryParse(configuration[UpdatePeriodMinutes], out var updatePeriodMinutes))
+        if (!double.TryParse(configuration[UpdatePeriodMinutes], NumberStyles.Float, CultureInfo.InvariantCulture, out var updatePeriodMinutes))
         {
-            throw new Exception($"{UpdatePeriodMinutes} must be configured as a number of minutes");
+            throw new ArgumentException($"{UpdatePeriodMinutes} must be configured as a number of minutes using a period as the decimal separator", UpdatePeriodMinutes);
         }
 
         var minimumPeriod = TimeSpan.FromMilliseconds(1);
@@ -44,7 +44,7 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
             updatePeriodMinutes > maximumPeriod.TotalMinutes)
         {
             throw new ArgumentOutOfRangeException(UpdatePeriodMinutes,
-                $"The update interval must be between {minimumPeriod.TotalMinutes} and {maximumPeriod.TotalMinutes} minutes");
+                FormattableString.Invariant($"The update interval must be between {minimumPeriod.TotalMinutes} and {maximumPeriod.TotalMinutes} minutes"));
         }
 
         var updatePeriod = TimeSpan.FromMinutes(updatePeriodMinutes);

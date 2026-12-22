@@ -18,7 +18,7 @@ The following keys need to be set in one of the [C# generic host default configu
 | GetPublicIpUrl            | The URL of an HTTPS GET endpoint that returns the machine's public IPv4 address as plain text                                                 | https://v4.api.ipinfo.io/ip |
 | UpdatePeriodMinutes       | How often to check that the public IP address of the machine the application is running from matches the domain record                        | 15                        |
 
-All five configuration values are required and validated at startup. Provide the access token without whitespace or a `Bearer` prefix.
+All five configuration values are required and validated at startup. Provide the access token without whitespace or a `Bearer` prefix. Use a period as the decimal separator for fractional update intervals (for example, `0.5` for 30 seconds).
 
 ## Deploying with Docker
 Create a docker-compose.yml file in the target directory on your target machine. You can use example-docker-compose.yml as a reference.

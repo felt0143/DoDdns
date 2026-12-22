@@ -21,7 +21,17 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
 
         if (!double.TryParse(configuration[UpdatePeriodMinutes], out var updatePeriodMinutes))
         {
-            throw new Exception($"{UpdatePeriodMinutes} configuration required");
+            throw new Exception($"{UpdatePeriodMinutes} must be configured as a number of minutes");
+        }
+
+        var minimumPeriod = TimeSpan.FromMilliseconds(1);
+        var maximumPeriod = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+        if (!double.IsFinite(updatePeriodMinutes) ||
+            updatePeriodMinutes < minimumPeriod.TotalMinutes ||
+            updatePeriodMinutes > maximumPeriod.TotalMinutes)
+        {
+            throw new ArgumentOutOfRangeException(UpdatePeriodMinutes,
+                $"The update interval must be between {minimumPeriod.TotalMinutes} and {maximumPeriod.TotalMinutes} minutes");
         }
 
         var updatePeriod = TimeSpan.FromMinutes(updatePeriodMinutes);

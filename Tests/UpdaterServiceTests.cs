@@ -32,7 +32,7 @@ public sealed class UpdaterServiceTests
         var configuration = CreateConfiguration(key, value);
 
         var exception = Assert.ThrowsAny<ArgumentException>(() =>
-            new UpdaterService(client, NullLogger<UpdaterService>.Instance, configuration, new HealthMonitor(TimeProvider.System)));
+            new UpdaterService(client, NullLogger<UpdaterService>.Instance, configuration, new HealthMonitor(TimeProvider.System), TimeProvider.System));
 
         Assert.Equal(key, exception.ParamName);
         Assert.Empty(handler.Requests);
@@ -50,7 +50,7 @@ public sealed class UpdaterServiceTests
             StubHttpHandler.Response("{}"));
         using var client = new HttpClient(handler);
         var healthMonitor = new HealthMonitor(TimeProvider.System);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("TargetHostName", hostname), healthMonitor);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("TargetHostName", hostname), healthMonitor, TimeProvider.System);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
@@ -92,7 +92,7 @@ public sealed class UpdaterServiceTests
             StubHttpHandler.Response(UpdaterTests.Records("""{"id":42,"type":"A","name":"shop","data":"1.1.1.1"}""")));
         using var client = new HttpClient(handler);
         var healthMonitor = new HealthMonitor(TimeProvider.System);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("UpdatePeriodMinutes", "0.005"), healthMonitor);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("UpdatePeriodMinutes", "0.005"), healthMonitor, TimeProvider.System);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
@@ -126,7 +126,7 @@ public sealed class UpdaterServiceTests
         using var client = new HttpClient(handler);
         var logger = new RetryLogger();
         var healthMonitor = new HealthMonitor(TimeProvider.System);
-        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", period), healthMonitor);
+        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", period), healthMonitor, TimeProvider.System);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
@@ -147,6 +147,185 @@ public sealed class UpdaterServiceTests
         Assert.Single(handler.Requests);
         Assert.True(service.ExecuteTask!.IsCompleted);
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RetryBackoffDoublesToMaximumAndResetsAfterSuccessfulCheck(bool patchRequired)
+    {
+        int[] retryMinutes = [1, 2, 4, 8, 15, 15];
+        var responses = retryMinutes.Select(_ => StubHttpHandler.Response("{}", HttpStatusCode.BadGateway)).ToList();
+        responses.Add(StubHttpHandler.Response("1.1.1.1"));
+        responses.Add(RecordResponse(patchRequired ? "8.8.8.8" : "1.1.1.1"));
+        if (patchRequired)
+        {
+            responses.Add(StubHttpHandler.Response("{}"));
+        }
+        responses.Add(StubHttpHandler.Response("{}", HttpStatusCode.BadGateway));
+
+        using var handler = new StubHttpHandler([.. responses]);
+        using var client = new HttpClient(handler);
+        var clock = new ManualTimeProvider();
+        var healthMonitor = new HealthMonitor(clock);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance,
+            CreateConfiguration("UpdatePeriodMinutes", "0.5"), healthMonitor, clock);
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            for (var i = 0; i < retryMinutes.Length; i++)
+            {
+                var retry = await clock.WaitForDelayAsync(timeout.Token);
+                Assert.Equal(TimeSpan.FromMinutes(retryMinutes[i]), retry.Duration);
+                Assert.Equal(i + 1, handler.Requests.Length);
+                Assert.Equal("unhealthy", healthMonitor.GetSnapshot().Status);
+                Assert.Equal(i + 1, healthMonitor.GetSnapshot().ConsecutiveFailures);
+                retry.Elapse();
+            }
+
+            var pollingDelay = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromSeconds(30), pollingDelay.Duration);
+            Assert.Equal(patchRequired ? 9 : 8, handler.Requests.Length);
+            Assert.Equal(patchRequired ? 1 : 0, handler.Requests.Count(request => request.Method == HttpMethod.Patch));
+            var successTime = clock.GetUtcNow();
+            Assert.Equal(new HealthSnapshot("healthy", successTime, successTime, 0), healthMonitor.GetSnapshot());
+            pollingDelay.Elapse();
+
+            var nextRetry = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromMinutes(1), nextRetry.Duration);
+            Assert.Equal(patchRequired ? 10 : 9, handler.Requests.Length);
+            Assert.Equal(new HealthSnapshot("unhealthy", clock.GetUtcNow(), successTime, 1), healthMonitor.GetSnapshot());
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+    }
+
+    [Fact]
+    public async Task RetryAfterExtendsDelayWithoutChangingBackoffAndPollingIntervalRemainsMinimum()
+    {
+        var longRetry = StubHttpHandler.Response("{}", HttpStatusCode.TooManyRequests);
+        longRetry.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(20));
+        var shortRetry = StubHttpHandler.Response("{}", HttpStatusCode.TooManyRequests);
+        shortRetry.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(1));
+        using var handler = new StubHttpHandler(longRetry, StubHttpHandler.Response("{}", HttpStatusCode.BadGateway),
+            shortRetry, StubHttpHandler.Response("{}", HttpStatusCode.BadGateway));
+        using var client = new HttpClient(handler);
+        var clock = new ManualTimeProvider();
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance,
+            CreateConfiguration("UpdatePeriodMinutes", "5"), new HealthMonitor(clock), clock);
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            int[] expectedMinutes = [20, 5, 5, 8];
+            for (var i = 0; i < expectedMinutes.Length; i++)
+            {
+                var retry = await clock.WaitForDelayAsync(timeout.Token);
+                Assert.Equal(TimeSpan.FromMinutes(expectedMinutes[i]), retry.Duration);
+                Assert.Equal(i + 1, handler.Requests.Length);
+                if (i < expectedMinutes.Length - 1)
+                {
+                    retry.Elapse();
+                }
+            }
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+        Assert.Equal(4, handler.Requests.Length);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LongRetryAfterWaitsInChunksAndSupportsCancellation(bool cancelDuringSecondChunk)
+    {
+        var retryAfter = TimeSpan.FromDays(60);
+        var maximumDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+        var response = StubHttpHandler.Response("{}", HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(retryAfter);
+        using var handler = new StubHttpHandler(response, StubHttpHandler.Response("{}", HttpStatusCode.BadGateway));
+        using var client = new HttpClient(handler);
+        var clock = new ManualTimeProvider();
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance,
+            CreateConfiguration("UpdatePeriodMinutes", "0.5"), new HealthMonitor(clock), clock);
+        using var timeout = CreateTimeout();
+        ManualTimeProvider.PendingDelay secondChunk;
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            var firstChunk = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(maximumDelay, firstChunk.Duration);
+            Assert.Single(handler.Requests);
+            firstChunk.Elapse();
+
+            secondChunk = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(retryAfter - maximumDelay, secondChunk.Duration);
+            Assert.Single(handler.Requests);
+
+            if (!cancelDuringSecondChunk)
+            {
+                secondChunk.Elapse();
+                var nextRetry = await clock.WaitForDelayAsync(timeout.Token);
+                Assert.Equal(TimeSpan.FromMinutes(2), nextRetry.Duration);
+                Assert.Equal(2, handler.Requests.Length);
+            }
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+
+        Assert.True(secondChunk.IsDisposed);
+        Assert.True(service.ExecuteTask!.IsCompleted);
+        Assert.Equal(cancelDuringSecondChunk ? 1 : 2, handler.Requests.Length);
+    }
+
+    [Fact]
+    public async Task FailedPatchRetriesFullCheckAndSkipsPatchIfRecordAlreadyChanged()
+    {
+        using var handler = new StubHttpHandler(StubHttpHandler.Response("1.1.1.1"), RecordResponse("8.8.8.8"),
+            StubHttpHandler.Response("{}", HttpStatusCode.BadGateway), StubHttpHandler.Response("1.1.1.1"), RecordResponse("1.1.1.1"));
+        using var client = new HttpClient(handler);
+        var clock = new ManualTimeProvider();
+        var healthMonitor = new HealthMonitor(clock);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance,
+            CreateConfiguration("UpdatePeriodMinutes", "0.5"), healthMonitor, clock);
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            var retry = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromMinutes(1), retry.Duration);
+            Assert.Equal("unhealthy", healthMonitor.GetSnapshot().Status);
+            Assert.Equal(3, handler.Requests.Length);
+            retry.Elapse();
+
+            var pollingDelay = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromSeconds(30), pollingDelay.Duration);
+            Assert.Equal("healthy", healthMonitor.GetSnapshot().Status);
+            Assert.Collection(handler.Requests,
+                request => Assert.Equal("https://ip.example.com/", request.Uri.AbsoluteUri),
+                request => Assert.Equal(HttpMethod.Get, request.Method),
+                request => Assert.Equal(HttpMethod.Patch, request.Method),
+                request => Assert.Equal("https://ip.example.com/", request.Uri.AbsoluteUri),
+                request => Assert.Equal(HttpMethod.Get, request.Method));
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+    }
+
+    private static HttpResponseMessage RecordResponse(string address) =>
+        StubHttpHandler.Response(UpdaterTests.Records($$"""{"id":42,"type":"A","name":"shop","data":"{{address}}"}"""));
 
     private static IConfiguration CreateConfiguration(string key, string? value)
     {

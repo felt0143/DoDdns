@@ -2,7 +2,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -23,17 +22,20 @@ internal class UpdaterService : BackgroundService
     private readonly HttpClient httpClient;
     private readonly ILogger<UpdaterService> logger;
     private readonly HealthMonitor healthMonitor;
+    private readonly TimeProvider timeProvider;
     private readonly string targetDomain;
     private readonly string targetName;
     private readonly string accessToken;
     private readonly Uri getPublicIpUrl;
     private readonly TimeSpan updatePeriod;
 
-    public UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration, HealthMonitor healthMonitor)
+    public UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration,
+        HealthMonitor healthMonitor, TimeProvider timeProvider)
     {
         this.httpClient = httpClient;
         this.logger = logger;
         this.healthMonitor = healthMonitor;
+        this.timeProvider = timeProvider;
 
         targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
         var targetHostName = NormalizeDnsName(configuration[TargetHostName], TargetHostName);
@@ -87,7 +89,7 @@ internal class UpdaterService : BackgroundService
         var retryBackoff = InitialRetryDelay;
         while (!stoppingToken.IsCancellationRequested)
         {
-            var startedAt = Stopwatch.GetTimestamp();
+            var startedAt = timeProvider.GetTimestamp();
             TimeSpan delay;
 
             try
@@ -95,7 +97,7 @@ internal class UpdaterService : BackgroundService
                 await Update(stoppingToken);
                 healthMonitor.RecordSuccess(updatePeriod);
                 retryBackoff = InitialRetryDelay;
-                delay = updatePeriod - Stopwatch.GetElapsedTime(startedAt);
+                delay = updatePeriod - timeProvider.GetElapsedTime(startedAt);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -117,13 +119,13 @@ internal class UpdaterService : BackgroundService
             // Task.Delay has a maximum supported duration. Honor longer server delays in chunks.
             while (delay > MaximumDelay)
             {
-                await Task.Delay(MaximumDelay, stoppingToken);
+                await Task.Delay(MaximumDelay, timeProvider, stoppingToken);
                 delay -= MaximumDelay;
             }
 
             if (delay > TimeSpan.Zero)
             {
-                await Task.Delay(delay, stoppingToken);
+                await Task.Delay(delay, timeProvider, stoppingToken);
             }
         }
 

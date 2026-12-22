@@ -35,16 +35,27 @@ internal static class Updater
     /// </summary>
     public static async Task<DomainRecord> GetTargetDomainRecord(HttpClient httpClient, string accessToken, string targetDomain, string targetName, CancellationToken cancelToken)
     {
-        using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records");
-        request.Headers.Authorization = new("Bearer", accessToken);
-        using var response = await httpClient.SendAsync(request, cancelToken);
+        for (var page = 1; ; page++)
+        {
+            using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records?type=A&per_page=200&page={page}");
+            request.Headers.Authorization = new("Bearer", accessToken);
+            using var response = await httpClient.SendAsync(request, cancelToken);
 
-        response.EnsureSuccessStatusCode();
+            response.EnsureSuccessStatusCode();
 
-        var responseText = await response.Content.ReadAsStringAsync(cancelToken);
-        var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");
+            var responseText = await response.Content.ReadAsStringAsync(cancelToken);
+            var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");
+            var targetRecord = domainRecordsResult.DomainRecords.FirstOrDefault(x => x.Type == "A" && string.Equals(x.Name, targetName, StringComparison.OrdinalIgnoreCase));
+            if (targetRecord != null)
+            {
+                return targetRecord;
+            }
 
-        return domainRecordsResult.DomainRecords.First(x => x.Type == "A" && string.Equals(x.Name, targetName, StringComparison.OrdinalIgnoreCase));
+            if (string.IsNullOrEmpty(domainRecordsResult.Links?.Pages?.Next))
+            {
+                throw new InvalidOperationException($"No A record named '{targetName}' was found in domain '{targetDomain}'");
+            }
+        }
     }
 
     /// <summary>

@@ -7,13 +7,6 @@ using System.Text.Json;
 namespace DoDdns.Logic;
 internal static class Updater
 {
-    public static async Task<IPAddress?> GetTargetIp(string targetHostName, CancellationToken cancelToken)
-    {
-        var addresses = await Dns.GetHostAddressesAsync(targetHostName, AddressFamily.InterNetwork, cancelToken);
-
-        return addresses.FirstOrDefault();
-    }
-
     public static async Task<IPAddress> GetHostIp(HttpClient httpClient, string getPublicIpUrl, CancellationToken cancelToken)
     {
         using var response = await httpClient.GetAsync(getPublicIpUrl, cancelToken);

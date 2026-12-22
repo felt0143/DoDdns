@@ -3,6 +3,8 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 
 namespace DoDdns.Services;
 internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration) : BackgroundService
@@ -73,18 +75,20 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
 
         async Task Update(CancellationToken stoppingToken)
         {
-            var targetIp = await Updater.GetTargetIp(targetHostName, stoppingToken);
             var hostIp = await Updater.GetHostIp(httpClient, getPublicIpUrl, stoppingToken);
+            var targetDomainRecord = await Updater.GetTargetDomainRecord(httpClient, accessToken, targetDomain, targetName, stoppingToken);
+            if (!IPAddress.TryParse(targetDomainRecord.Data, out var targetIp) || targetIp.AddressFamily != AddressFamily.InterNetwork)
+            {
+                throw new FormatException("DigitalOcean returned an A record without a valid IPv4 address");
+            }
 
-            logger.LogInformation("The target's public IP is {targetPublicIpAddress}", targetIp);
+            logger.LogInformation("The target's DNS record contains {targetPublicIpAddress}", targetIp);
             logger.LogInformation("The host's public IP is {hostPublicIpAddress}", hostIp);
 
             if (hostIp.Equals(targetIp))
             {
                 return;
             }
-
-            var targetDomainRecord = await Updater.GetTargetDomainRecord(httpClient, accessToken, targetDomain, targetName, stoppingToken);
 
             await Updater.UpdateDomainRecord(httpClient, accessToken, targetDomain, targetDomainRecord, hostIp, stoppingToken);
         }

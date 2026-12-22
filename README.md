@@ -9,7 +9,7 @@ The following keys need to be set in one of the [C# generic host default configu
 | TargetDomain              | The base domain                                                                                                                               | example.com               |
 | TargetHostName            | The subdomain to update                                                                                                                       | shop.example.com          |
 | DigitalOceanAccessToken   | Your DigitalOcean access token with domain read and update access (Managed from [here](https://cloud.digitalocean.com/account/api/tokens))    | dop_v1_1234567890abcdef   |
-| GetPublicIpUrl            | The URL of an HTTP GET endpoint that will resolve the public IP address of the machine the application is running from                        | http://ipinfo.io/ip       |
+| GetPublicIpUrl            | The URL of an HTTPS GET endpoint that will resolve the public IP address of the machine the application is running from                       | https://ipinfo.io/ip      |
 | UpdatePeriodMinutes       | How often to check that the public IP address of the machine the application is running from matches the domain record                        | 15                        |
 
 ## Deploying with Docker

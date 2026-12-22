@@ -32,7 +32,7 @@ public sealed class UpdaterServiceTests
         var configuration = CreateConfiguration(key, value);
 
         var exception = Assert.ThrowsAny<ArgumentException>(() =>
-            new UpdaterService(client, NullLogger<UpdaterService>.Instance, configuration));
+            new UpdaterService(client, NullLogger<UpdaterService>.Instance, configuration, new HealthMonitor(TimeProvider.System)));
 
         Assert.Equal(key, exception.ParamName);
         Assert.Empty(handler.Requests);
@@ -49,13 +49,19 @@ public sealed class UpdaterServiceTests
             StubHttpHandler.Response(UpdaterTests.Records($$"""{"id":42,"type":"A","name":"{{recordName}}","data":"8.8.8.8"}""")),
             StubHttpHandler.Response("{}"));
         using var client = new HttpClient(handler);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("TargetHostName", hostname));
+        var healthMonitor = new HealthMonitor(TimeProvider.System);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("TargetHostName", hostname), healthMonitor);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
         try
         {
             await handler.WaitForRequestsAsync(3, timeout.Token);
+            while (healthMonitor.GetSnapshot().Status == "starting")
+            {
+                await Task.Delay(10, timeout.Token);
+            }
+            Assert.Equal("healthy", healthMonitor.GetSnapshot().Status);
             Assert.Collection(handler.Requests,
                 request =>
                 {
@@ -85,13 +91,15 @@ public sealed class UpdaterServiceTests
             StubHttpHandler.Response("1.1.1.1"),
             StubHttpHandler.Response(UpdaterTests.Records("""{"id":42,"type":"A","name":"shop","data":"1.1.1.1"}""")));
         using var client = new HttpClient(handler);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("UpdatePeriodMinutes", "0.005"));
+        var healthMonitor = new HealthMonitor(TimeProvider.System);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("UpdatePeriodMinutes", "0.005"), healthMonitor);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
         try
         {
             await handler.WaitForRequestsAsync(3, timeout.Token);
+            Assert.Equal("healthy", healthMonitor.GetSnapshot().Status);
             Assert.Equal("https://ip.example.com/", handler.Requests[2].Uri.AbsoluteUri);
             Assert.All(handler.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
         }
@@ -117,7 +125,8 @@ public sealed class UpdaterServiceTests
         using var handler = new StubHttpHandler(response);
         using var client = new HttpClient(handler);
         var logger = new RetryLogger();
-        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", period));
+        var healthMonitor = new HealthMonitor(TimeProvider.System);
+        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", period), healthMonitor);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
@@ -125,6 +134,10 @@ public sealed class UpdaterServiceTests
         {
             var delay = await logger.RetryDelay.Task.WaitAsync(timeout.Token);
             Assert.Equal(TimeSpan.FromSeconds(expectedDelaySeconds), delay);
+            var health = healthMonitor.GetSnapshot();
+            Assert.Equal("unhealthy", health.Status);
+            Assert.Equal(1, health.ConsecutiveFailures);
+            Assert.Null(health.LastSuccessfulCheckUtc);
         }
         finally
         {

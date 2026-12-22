@@ -22,16 +22,18 @@ internal class UpdaterService : BackgroundService
 
     private readonly HttpClient httpClient;
     private readonly ILogger<UpdaterService> logger;
+    private readonly HealthMonitor healthMonitor;
     private readonly string targetDomain;
     private readonly string targetName;
     private readonly string accessToken;
     private readonly Uri getPublicIpUrl;
     private readonly TimeSpan updatePeriod;
 
-    public UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration)
+    public UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration, HealthMonitor healthMonitor)
     {
         this.httpClient = httpClient;
         this.logger = logger;
+        this.healthMonitor = healthMonitor;
 
         targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
         var targetHostName = NormalizeDnsName(configuration[TargetHostName], TargetHostName);
@@ -91,6 +93,7 @@ internal class UpdaterService : BackgroundService
             try
             {
                 await Update(stoppingToken);
+                healthMonitor.RecordSuccess(updatePeriod);
                 retryBackoff = InitialRetryDelay;
                 delay = updatePeriod - Stopwatch.GetElapsedTime(startedAt);
             }
@@ -100,6 +103,7 @@ internal class UpdaterService : BackgroundService
             }
             catch (Exception ex)
             {
+                healthMonitor.RecordFailure();
                 delay = updatePeriod > retryBackoff ? updatePeriod : retryBackoff;
                 if (ex is HttpRetryException { RetryAfter: { } retryAfter } && retryAfter > delay)
                 {

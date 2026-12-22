@@ -26,6 +26,23 @@ After a failed update, DoDdns waits at least the configured polling interval and
 
 Command-line arguments can override configuration files and environment variables. For example, `dotnet run -- --UpdatePeriodMinutes=5` sets a five-minute update interval. Keep the access token in an environment variable or another secure configuration provider to avoid exposing it in command history or process arguments.
 
+## Health monitoring
+
+The service exposes a JSON health endpoint at `http://127.0.0.1:8080/health`. Set the optional `HealthPort` configuration value to use another port. The endpoint listens on the loopback interface. Running the application outside Docker requires the .NET 10 ASP.NET Core runtime (included with the .NET 10 SDK).
+
+The response reports `status`, `lastCheckUtc`, `lastSuccessfulCheckUtc`, and `consecutiveFailures`. A successful check includes confirming that the existing DNS record already matches the public IP address.
+
+| Status | HTTP status | Meaning |
+| --- | --- | --- |
+| `starting` | 503 | Waiting for the first completed DNS check. |
+| `healthy` | 200 | The most recent check succeeded within the polling interval plus five minutes. |
+| `unhealthy` | 503 | The most recent check failed. The existing retry policy remains in effect. |
+| `stale` | 503 | A new check has not succeeded within the polling interval plus five minutes. |
+
+Run `dotnet run -- --health-check` to probe an existing instance. The command exits with code 0 for a healthy service and code 1 for an unhealthy or unreachable service. Use the same `HealthPort` value as the running service.
+
+The Docker image probes the endpoint every 30 seconds with a five-minute startup grace period. After three consecutive failed probes, Docker reports the container as unhealthy. View its status using `docker ps` and inspect detailed health status using `docker exec do-ddns ./DoDdns --health-check`. The application continues retrying failed DNS checks and returns to healthy status automatically after recovery. For Docker deployments, set `HealthPort` through the container environment so that both the service and the probe use the same port.
+
 ## Running tests
 
 Run `dotnet test` from the repository root with the .NET 10 SDK. After package restore, the tests simulate HTTP responses and require no API credentials or network access.

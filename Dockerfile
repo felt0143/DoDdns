@@ -8,4 +8,5 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build-env /app/out .
 USER $APP_UID
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5m --retries=3 CMD ["./DoDdns", "--health-check"]
 ENTRYPOINT ["./DoDdns"]

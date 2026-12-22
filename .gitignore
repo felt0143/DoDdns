@@ -401,3 +401,12 @@ FodyWeavers.xsd
 
 # Configuration
 **/appsettings*.json
+
+# Local configuration and API credentials
+**/.env
+**/.env.*
+**/docker-compose*.yml
+**/docker-compose*.yaml
+**/compose*.yml
+**/compose*.yaml
+**/secrets/

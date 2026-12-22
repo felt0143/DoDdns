@@ -55,7 +55,7 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
             logger.LogInformation("The target's public IP is {targetPublicIpAddress}", targetIp);
             logger.LogInformation("The host's public IP is {hostPublicIpAddress}", hostIp);
 
-            if (targetIp == hostIp)
+            if (hostIp.Equals(targetIp))
             {
                 return;
             }

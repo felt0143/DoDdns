@@ -1,5 +1,6 @@
 ﻿using DoDdns.Data;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 
@@ -8,9 +9,9 @@ internal static class Updater
 {
     public static async Task<IPAddress?> GetTargetIp(string targetHostName, CancellationToken cancelToken)
     {
-        var ipHostEntry = await Dns.GetHostEntryAsync(targetHostName, cancelToken);
+        var addresses = await Dns.GetHostAddressesAsync(targetHostName, AddressFamily.InterNetwork, cancelToken);
 
-        return ipHostEntry.AddressList.FirstOrDefault();
+        return addresses.FirstOrDefault();
     }
 
     public static async Task<IPAddress> GetHostIp(HttpClient httpClient, string getPublicIpUrl, CancellationToken cancelToken)
@@ -21,7 +22,12 @@ internal static class Updater
 
         var responseText = await response.Content.ReadAsStringAsync(cancelToken);
 
-        return IPAddress.Parse(responseText);
+        if (!IPAddress.TryParse(responseText.Trim(), out var address) || address.AddressFamily != AddressFamily.InterNetwork)
+        {
+            throw new FormatException("The public IP endpoint must return an IPv4 address");
+        }
+
+        return address;
     }
 
     /// <summary>

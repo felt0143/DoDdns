@@ -9,6 +9,6 @@
       - TargetDomain=example.com
       - TargetHostName=shop.example.com
       - DigitalOceanAccessToken=dop_v1_1234567890abcdef
-      - GetPublicIpUrl=https://ipinfo.io/ip
+      - GetPublicIpUrl=https://v4.api.ipinfo.io/ip
       - UpdatePeriodMinutes=15
     restart: unless-stopped

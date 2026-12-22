@@ -7,7 +7,7 @@ The following keys need to be set in one of the [C# generic host default configu
 | Key                       | Description                                                                                                                                   | Example                   |
 | ---                       | ---                                                                                                                                           | ---                       |
 | TargetDomain              | The base domain                                                                                                                               | example.com               |
-| TargetHostName            | The subdomain whose existing A record will be updated                                                                                         | shop.example.com          |
+| TargetHostName            | The fully qualified hostname whose existing A record will be updated. Use TargetDomain itself to update the apex record.                      | shop.example.com          |
 | DigitalOceanAccessToken   | Your DigitalOcean access token with domain read and update access (Managed from [here](https://cloud.digitalocean.com/account/api/tokens))    | dop_v1_1234567890abcdef   |
 | GetPublicIpUrl            | The URL of an HTTPS GET endpoint that returns the machine's public IPv4 address as plain text                                                 | https://v4.api.ipinfo.io/ip |
 | UpdatePeriodMinutes       | How often to check that the public IP address of the machine the application is running from matches the domain record                        | 15                        |

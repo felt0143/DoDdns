@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Globalization;
 
 namespace DoDdns.Services;
 internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> logger, IConfiguration configuration) : BackgroundService
@@ -14,8 +15,8 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var targetDomain = configuration[TargetDomain] ?? throw new Exception($"{TargetDomain} configuration required");
-        var targetHostName = configuration[TargetHostName] ?? throw new Exception($"{TargetHostName} configuration required");
+        var targetDomain = NormalizeDnsName(configuration[TargetDomain], TargetDomain);
+        var targetHostName = NormalizeDnsName(configuration[TargetHostName], TargetHostName);
         var accessToken = configuration[AccessToken] ?? throw new Exception($"{AccessToken} configuration required");
         var getPublicIpUrl = configuration[GetPublicIpUrl] ?? throw new Exception($"{GetPublicIpUrl} configuration required");
 
@@ -35,7 +36,20 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
         }
 
         var updatePeriod = TimeSpan.FromMinutes(updatePeriodMinutes);
-        var targetName = targetHostName.Replace(targetDomain, string.Empty).TrimEnd('.');
+        var domainSuffix = $".{targetDomain}";
+        string targetName;
+        if (targetHostName == targetDomain)
+        {
+            targetName = "@";
+        }
+        else if (targetHostName.EndsWith(domainSuffix, StringComparison.Ordinal))
+        {
+            targetName = targetHostName[..^domainSuffix.Length];
+        }
+        else
+        {
+            throw new ArgumentException($"{TargetHostName} must be within {TargetDomain}", TargetHostName);
+        }
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -74,5 +88,27 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
 
             await Updater.UpdateDomainRecord(httpClient, accessToken, targetDomain, targetDomainRecord, hostIp, stoppingToken);
         }
+    }
+
+    private static string NormalizeDnsName(string? value, string configurationKey)
+    {
+        var name = value?.Trim() ?? string.Empty;
+        if (Uri.CheckHostName(name) != UriHostNameType.Dns)
+        {
+            throw new ArgumentException($"{configurationKey} must be a valid DNS name", configurationKey);
+        }
+
+        name = new IdnMapping().GetAscii(name).ToLowerInvariant();
+        if (name.EndsWith('.'))
+        {
+            name = name[..^1];
+        }
+
+        if (name.EndsWith('.') || Uri.CheckHostName(name) != UriHostNameType.Dns)
+        {
+            throw new ArgumentException($"{configurationKey} must be a valid DNS name", configurationKey);
+        }
+
+        return name;
     }
 }

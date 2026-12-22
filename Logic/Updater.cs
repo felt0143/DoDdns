@@ -44,7 +44,7 @@ internal static class Updater
         var responseText = await response.Content.ReadAsStringAsync(cancelToken);
         var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");
 
-        return domainRecordsResult.DomainRecords.First(x => x.Type == "A" && x.Name == targetName);
+        return domainRecordsResult.DomainRecords.First(x => x.Type == "A" && string.Equals(x.Name, targetName, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

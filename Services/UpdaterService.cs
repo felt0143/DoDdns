@@ -2,6 +2,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -15,6 +16,9 @@ internal class UpdaterService : BackgroundService
     private const string AccessToken = "DigitalOceanAccessToken";
     private const string GetPublicIpUrl = "GetPublicIpUrl";
     private const string UpdatePeriodMinutes = "UpdatePeriodMinutes";
+    private static readonly TimeSpan MaximumDelay = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+    private static readonly TimeSpan InitialRetryDelay = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan MaximumRetryBackoff = TimeSpan.FromMinutes(15);
 
     private readonly HttpClient httpClient;
     private readonly ILogger<UpdaterService> logger;
@@ -51,7 +55,7 @@ internal class UpdaterService : BackgroundService
         }
 
         var minimumPeriod = TimeSpan.FromMilliseconds(1);
-        var maximumPeriod = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
+        var maximumPeriod = MaximumDelay;
         if (!double.IsFinite(updatePeriodMinutes) ||
             updatePeriodMinutes < minimumPeriod.TotalMinutes ||
             updatePeriodMinutes > maximumPeriod.TotalMinutes)
@@ -78,13 +82,17 @@ internal class UpdaterService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var retryBackoff = InitialRetryDelay;
         while (!stoppingToken.IsCancellationRequested)
         {
-            var delayTask = Task.Delay(updatePeriod, stoppingToken);
+            var startedAt = Stopwatch.GetTimestamp();
+            TimeSpan delay;
 
             try
             {
                 await Update(stoppingToken);
+                retryBackoff = InitialRetryDelay;
+                delay = updatePeriod - Stopwatch.GetElapsedTime(startedAt);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -92,10 +100,27 @@ internal class UpdaterService : BackgroundService
             }
             catch (Exception ex)
             {
-                logger.LogError(ex, "Failed to update DNS record, will retry");
+                delay = updatePeriod > retryBackoff ? updatePeriod : retryBackoff;
+                if (ex is HttpRetryException { RetryAfter: { } retryAfter } && retryAfter > delay)
+                {
+                    delay = retryAfter;
+                }
+
+                logger.LogError(ex, "Failed to update DNS record, will retry in {RetryDelay}", delay);
+                retryBackoff = TimeSpan.FromTicks(Math.Min(retryBackoff.Ticks * 2, MaximumRetryBackoff.Ticks));
             }
 
-            await delayTask;
+            // Task.Delay has a maximum supported duration. Honor longer server delays in chunks.
+            while (delay > MaximumDelay)
+            {
+                await Task.Delay(MaximumDelay, stoppingToken);
+                delay -= MaximumDelay;
+            }
+
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, stoppingToken);
+            }
         }
 
         async Task Update(CancellationToken stoppingToken)

@@ -1,4 +1,5 @@
 ﻿using DoDdns.Data;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -31,7 +32,7 @@ internal static class Updater
     {
         using var response = await httpClient.GetAsync(getPublicIpUrl, cancelToken);
 
-        response.EnsureSuccessStatusCode();
+        EnsureSuccessStatusCode(response);
 
         var responseText = (await response.Content.ReadAsStringAsync(cancelToken)).Trim();
 
@@ -65,7 +66,7 @@ internal static class Updater
             request.Headers.Authorization = new("Bearer", accessToken);
             using var response = await httpClient.SendAsync(request, cancelToken);
 
-            response.EnsureSuccessStatusCode();
+            EnsureSuccessStatusCode(response);
 
             var responseText = await response.Content.ReadAsStringAsync(cancelToken);
             var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");
@@ -98,10 +99,45 @@ internal static class Updater
         request.Content = new StringContent(JsonSerializer.Serialize(patchDomainRecordRequest), Encoding.UTF8, "application/json");
         using var response = await httpClient.SendAsync(request, cancelToken);
 
-        response.EnsureSuccessStatusCode();
+        EnsureSuccessStatusCode(response);
 
         var responseText = await response.Content.ReadAsStringAsync(cancelToken);
 
         Console.WriteLine(responseText);
     }
+
+    private static void EnsureSuccessStatusCode(HttpResponseMessage response)
+    {
+        if (response.IsSuccessStatusCode)
+        {
+            return;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        var retryAfter = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - now;
+
+        // DigitalOcean supplies an explicit Retry-After for burst throttling and a
+        // Unix timestamp for the hourly quota reset. Prefer the explicit delay.
+        if (response.StatusCode == HttpStatusCode.TooManyRequests &&
+            (retryAfter == null || retryAfter <= TimeSpan.Zero) &&
+            response.Headers.TryGetValues("ratelimit-reset", out var resetValues) &&
+            long.TryParse(resetValues.FirstOrDefault(), NumberStyles.None, CultureInfo.InvariantCulture, out var resetSeconds) &&
+            resetSeconds <= DateTimeOffset.MaxValue.ToUnixTimeSeconds())
+        {
+            retryAfter = DateTimeOffset.FromUnixTimeSeconds(resetSeconds) - now;
+        }
+
+        if (response.StatusCode == HttpStatusCode.TooManyRequests || retryAfter > TimeSpan.Zero)
+        {
+            throw new HttpRetryException(response.StatusCode, retryAfter);
+        }
+
+        response.EnsureSuccessStatusCode();
+    }
+}
+
+internal sealed class HttpRetryException(HttpStatusCode statusCode, TimeSpan? retryAfter)
+    : HttpRequestException($"HTTP request failed with status code {(int)statusCode} ({statusCode})", null, statusCode)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
 }

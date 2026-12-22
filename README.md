@@ -20,6 +20,8 @@ The following keys need to be set in one of the [C# generic host default configu
 
 All five configuration values are required and validated at startup. Provide the access token without whitespace or a `Bearer` prefix. Use a period as the decimal separator for fractional update intervals (for example, `0.5` for 30 seconds).
 
+After a failed update, DoDdns waits at least the configured polling interval and applies exponential retry backoff, starting at one minute and doubling up to 15 minutes. A valid HTTP `Retry-After` can extend that delay. For HTTP 429 responses without a future `Retry-After`, DoDdns also checks the `ratelimit-reset` header. A successful update resets the backoff. DigitalOcean's [API rate limits](https://docs.digitalocean.com/reference/api/reference/public-apis/#rate-limit) apply per access token, so choose a polling interval appropriate for the number of requests made by all applications sharing that token.
+
 Command-line arguments can override configuration files and environment variables. For example, `dotnet run -- --UpdatePeriodMinutes=5` sets a five-minute update interval. Keep the access token in an environment variable or another secure configuration provider to avoid exposing it in command history or process arguments.
 
 ## Deploying with Docker

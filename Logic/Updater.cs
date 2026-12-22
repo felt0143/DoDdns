@@ -7,17 +7,46 @@ using System.Text.Json;
 namespace DoDdns.Logic;
 internal static class Updater
 {
+    // Non-globally reachable ranges from the IANA IPv4 Special-Purpose Address Registry, plus multicast.
+    private static readonly IPNetwork[] NonPublicIpv4Networks =
+    [
+        IPNetwork.Parse("0.0.0.0/8"),
+        IPNetwork.Parse("10.0.0.0/8"),
+        IPNetwork.Parse("100.64.0.0/10"),
+        IPNetwork.Parse("127.0.0.0/8"),
+        IPNetwork.Parse("169.254.0.0/16"),
+        IPNetwork.Parse("172.16.0.0/12"),
+        IPNetwork.Parse("192.0.0.0/24"),
+        IPNetwork.Parse("192.0.2.0/24"),
+        IPNetwork.Parse("192.88.99.0/24"),
+        IPNetwork.Parse("192.168.0.0/16"),
+        IPNetwork.Parse("198.18.0.0/15"),
+        IPNetwork.Parse("198.51.100.0/24"),
+        IPNetwork.Parse("203.0.113.0/24"),
+        IPNetwork.Parse("224.0.0.0/4"),
+        IPNetwork.Parse("240.0.0.0/4")
+    ];
+
     public static async Task<IPAddress> GetHostIp(HttpClient httpClient, string getPublicIpUrl, CancellationToken cancelToken)
     {
         using var response = await httpClient.GetAsync(getPublicIpUrl, cancelToken);
 
         response.EnsureSuccessStatusCode();
 
-        var responseText = await response.Content.ReadAsStringAsync(cancelToken);
+        var responseText = (await response.Content.ReadAsStringAsync(cancelToken)).Trim();
 
-        if (!IPAddress.TryParse(responseText.Trim(), out var address) || address.AddressFamily != AddressFamily.InterNetwork)
+        if (!IPAddress.TryParse(responseText, out var address) ||
+            address.AddressFamily != AddressFamily.InterNetwork ||
+            address.ToString() != responseText)
         {
-            throw new FormatException("The public IP endpoint must return an IPv4 address");
+            throw new FormatException("The public IP endpoint must return an IPv4 address in canonical dotted-decimal notation");
+        }
+
+        // These two globally reachable anycast addresses are exceptions within 192.0.0.0/24.
+        if (responseText != "192.0.0.9" && responseText != "192.0.0.10" &&
+            NonPublicIpv4Networks.Any(network => network.Contains(address)))
+        {
+            throw new FormatException("The public IP endpoint must return a publicly routable IPv4 address");
         }
 
         return address;

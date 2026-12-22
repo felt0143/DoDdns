@@ -112,7 +112,8 @@ internal class UpdaterService : BackgroundService
                     delay = retryAfter;
                 }
 
-                logger.LogError(ex, "Failed to update DNS record, will retry in {RetryDelay}", delay);
+                logger.LogError(ex, "Failed to check or update DNS A record {RecordName} in {Domain}, will retry in {RetryDelay}",
+                    targetName, targetDomain, delay);
                 retryBackoff = TimeSpan.FromTicks(Math.Min(retryBackoff.Ticks * 2, MaximumRetryBackoff.Ticks));
             }
 
@@ -138,15 +139,18 @@ internal class UpdaterService : BackgroundService
                 throw new FormatException("DigitalOcean returned an A record without a valid IPv4 address");
             }
 
-            logger.LogInformation("The target's DNS record contains {targetPublicIpAddress}", targetIp);
-            logger.LogInformation("The host's public IP is {hostPublicIpAddress}", hostIp);
-
             if (hostIp.Equals(targetIp))
             {
+                logger.LogInformation("DNS A record {RecordName} in {Domain} (ID {RecordId}) already matches public IPv4 address {PublicIpAddress}",
+                    targetName, targetDomain, targetDomainRecord.Id, hostIp);
                 return;
             }
 
+            logger.LogDebug("Updating DNS A record {RecordName} in {Domain} (ID {RecordId}) from {PreviousIpAddress} to {PublicIpAddress}",
+                targetName, targetDomain, targetDomainRecord.Id, targetIp, hostIp);
             await Updater.UpdateDomainRecord(httpClient, accessToken, targetDomain, targetDomainRecord, hostIp, stoppingToken);
+            logger.LogInformation("Updated DNS A record {RecordName} in {Domain} (ID {RecordId}) from {PreviousIpAddress} to {PublicIpAddress}",
+                targetName, targetDomain, targetDomainRecord.Id, targetIp, hostIp);
         }
     }
 

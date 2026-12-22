@@ -2,6 +2,7 @@ using DoDdns.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Headers;
 
@@ -49,8 +50,9 @@ public sealed class UpdaterServiceTests
             StubHttpHandler.Response(UpdaterTests.Records($$"""{"id":42,"type":"A","name":"{{recordName}}","data":"8.8.8.8"}""")),
             StubHttpHandler.Response("{}"));
         using var client = new HttpClient(handler);
+        var logger = new RecordingLogger();
         var healthMonitor = new HealthMonitor(TimeProvider.System);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("TargetHostName", hostname), healthMonitor, TimeProvider.System);
+        using var service = new UpdaterService(client, logger, CreateConfiguration("TargetHostName", hostname), healthMonitor, TimeProvider.System);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
@@ -62,6 +64,13 @@ public sealed class UpdaterServiceTests
                 await Task.Delay(10, timeout.Token);
             }
             Assert.Equal("healthy", healthMonitor.GetSnapshot().Status);
+            var log = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Information);
+            Assert.Contains("Updated DNS A record", log.Message);
+            Assert.Equal(recordName, log.Properties["RecordName"]);
+            Assert.Equal("example.com", log.Properties["Domain"]);
+            Assert.Equal(42, log.Properties["RecordId"]);
+            Assert.Equal(IPAddress.Parse("8.8.8.8"), log.Properties["PreviousIpAddress"]);
+            Assert.Equal(IPAddress.Parse("1.1.1.1"), log.Properties["PublicIpAddress"]);
             Assert.Collection(handler.Requests,
                 request =>
                 {
@@ -91,8 +100,9 @@ public sealed class UpdaterServiceTests
             StubHttpHandler.Response("1.1.1.1"),
             StubHttpHandler.Response(UpdaterTests.Records("""{"id":42,"type":"A","name":"shop","data":"1.1.1.1"}""")));
         using var client = new HttpClient(handler);
+        var logger = new RecordingLogger();
         var healthMonitor = new HealthMonitor(TimeProvider.System);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("UpdatePeriodMinutes", "0.005"), healthMonitor, TimeProvider.System);
+        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", "0.005"), healthMonitor, TimeProvider.System);
         using var timeout = CreateTimeout();
 
         await service.StartAsync(timeout.Token);
@@ -100,6 +110,12 @@ public sealed class UpdaterServiceTests
         {
             await handler.WaitForRequestsAsync(3, timeout.Token);
             Assert.Equal("healthy", healthMonitor.GetSnapshot().Status);
+            var log = logger.Entries.First(entry => entry.Level == LogLevel.Information);
+            Assert.Contains("already matches public IPv4 address", log.Message);
+            Assert.Equal("shop", log.Properties["RecordName"]);
+            Assert.Equal("example.com", log.Properties["Domain"]);
+            Assert.Equal(42, log.Properties["RecordId"]);
+            Assert.Equal(IPAddress.Parse("1.1.1.1"), log.Properties["PublicIpAddress"]);
             Assert.Equal("https://ip.example.com/", handler.Requests[2].Uri.AbsoluteUri);
             Assert.All(handler.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
         }
@@ -124,7 +140,7 @@ public sealed class UpdaterServiceTests
         }
         using var handler = new StubHttpHandler(response);
         using var client = new HttpClient(handler);
-        var logger = new RetryLogger();
+        var logger = new RecordingLogger();
         var healthMonitor = new HealthMonitor(TimeProvider.System);
         using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", period), healthMonitor, TimeProvider.System);
         using var timeout = CreateTimeout();
@@ -134,6 +150,11 @@ public sealed class UpdaterServiceTests
         {
             var delay = await logger.RetryDelay.Task.WaitAsync(timeout.Token);
             Assert.Equal(TimeSpan.FromSeconds(expectedDelaySeconds), delay);
+            var log = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Error);
+            Assert.Equal("shop", log.Properties["RecordName"]);
+            Assert.Equal("example.com", log.Properties["Domain"]);
+            Assert.Equal(delay, log.Properties["RetryDelay"]);
+            Assert.IsAssignableFrom<HttpRequestException>(log.Exception);
             var health = healthMonitor.GetSnapshot();
             Assert.Equal("unhealthy", health.Status);
             Assert.Equal(1, health.ConsecutiveFailures);
@@ -295,7 +316,8 @@ public sealed class UpdaterServiceTests
         using var client = new HttpClient(handler);
         var clock = new ManualTimeProvider();
         var healthMonitor = new HealthMonitor(clock);
-        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance,
+        var logger = new RecordingLogger();
+        using var service = new UpdaterService(client, logger,
             CreateConfiguration("UpdatePeriodMinutes", "0.5"), healthMonitor, clock);
         using var timeout = CreateTimeout();
 
@@ -306,11 +328,14 @@ public sealed class UpdaterServiceTests
             Assert.Equal(TimeSpan.FromMinutes(1), retry.Duration);
             Assert.Equal("unhealthy", healthMonitor.GetSnapshot().Status);
             Assert.Equal(3, handler.Requests.Length);
+            Assert.DoesNotContain(logger.Entries, entry => entry.Level == LogLevel.Information);
             retry.Elapse();
 
             var pollingDelay = await clock.WaitForDelayAsync(timeout.Token);
             Assert.Equal(TimeSpan.FromSeconds(30), pollingDelay.Duration);
             Assert.Equal("healthy", healthMonitor.GetSnapshot().Status);
+            var log = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Information);
+            Assert.Contains("already matches public IPv4 address", log.Message);
             Assert.Collection(handler.Requests,
                 request => Assert.Equal("https://ip.example.com/", request.Uri.AbsoluteUri),
                 request => Assert.Equal(HttpMethod.Get, request.Method),
@@ -348,8 +373,13 @@ public sealed class UpdaterServiceTests
         return timeout;
     }
 
-    private sealed class RetryLogger : ILogger<UpdaterService>
+    private sealed record LogEntry(LogLevel Level, string Message, IReadOnlyDictionary<string, object?> Properties, Exception? Exception);
+
+    private sealed class RecordingLogger : ILogger<UpdaterService>
     {
+        private readonly ConcurrentQueue<LogEntry> entries = new();
+
+        public LogEntry[] Entries => entries.ToArray();
         public TaskCompletionSource<TimeSpan> RetryDelay { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
@@ -359,12 +389,11 @@ public sealed class UpdaterServiceTests
         {
             if (state is IEnumerable<KeyValuePair<string, object?>> properties)
             {
-                foreach (var property in properties)
+                var fields = properties.ToDictionary(property => property.Key, property => property.Value);
+                entries.Enqueue(new LogEntry(logLevel, formatter(state, exception), fields, exception));
+                if (fields.TryGetValue("RetryDelay", out var value) && value is TimeSpan delay)
                 {
-                    if (property.Key == "RetryDelay" && property.Value is TimeSpan delay)
-                    {
-                        RetryDelay.TrySetResult(delay);
-                    }
+                    RetryDelay.TrySetResult(delay);
                 }
             }
         }

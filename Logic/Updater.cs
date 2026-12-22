@@ -89,14 +89,11 @@ internal static class Updater
     /// </summary>
     public static async Task UpdateDomainRecord(HttpClient httpClient, string accessToken, string targetDomain, DomainRecord domainRecord, IPAddress newIpAddress, CancellationToken cancelToken)
     {
-
         using HttpRequestMessage request = new(HttpMethod.Patch, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records/{domainRecord.Id}");
         request.Headers.Authorization = new("Bearer", accessToken);
         PatchDomainRecordRequest patchDomainRecordRequest = new(newIpAddress.ToString());
         request.Content = new StringContent(JsonSerializer.Serialize(patchDomainRecordRequest), Encoding.UTF8, "application/json");
-        var responseText = await ReadResponse(httpClient, request, PatchResponseLimit, cancelToken);
-
-        Console.WriteLine(responseText);
+        await ReadResponse(httpClient, request, PatchResponseLimit, cancelToken);
     }
 
     private static async Task<string> ReadResponse(HttpClient httpClient, HttpRequestMessage request, int maximumBytes, CancellationToken cancelToken)

@@ -62,7 +62,7 @@ internal class UpdaterService(HttpClient httpClient, ILogger<UpdaterService> log
 
             var targetDomainRecord = await Updater.GetTargetDomainRecord(httpClient, accessToken, targetDomain, targetName, stoppingToken);
 
-            await Updater.UpdateDomainRecord(httpClient, accessToken, targetDomainRecord, hostIp, stoppingToken);
+            await Updater.UpdateDomainRecord(httpClient, accessToken, targetDomain, targetDomainRecord, hostIp, stoppingToken);
         }
     }
 }

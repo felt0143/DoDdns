@@ -44,10 +44,10 @@ internal static class Updater
     /// <summary>
     /// https://docs.digitalocean.com/reference/api/api-reference/#operation/domains_patch_record
     /// </summary>
-    public static async Task UpdateDomainRecord(HttpClient httpClient, string accessToken, DomainRecord domainRecord, IPAddress newIpAddress, CancellationToken cancelToken)
+    public static async Task UpdateDomainRecord(HttpClient httpClient, string accessToken, string targetDomain, DomainRecord domainRecord, IPAddress newIpAddress, CancellationToken cancelToken)
     {
 
-        using HttpRequestMessage request = new(HttpMethod.Patch, $"https://api.digitalocean.com/v2/domains/jstnf.com/records/{domainRecord.Id}");
+        using HttpRequestMessage request = new(HttpMethod.Patch, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records/{domainRecord.Id}");
         request.Headers.Authorization = new("Bearer", accessToken);
         PatchDomainRecordRequest patchDomainRecordRequest = new(newIpAddress.ToString());
         request.Content = new StringContent(JsonSerializer.Serialize(patchDomainRecordRequest), Encoding.UTF8, "application/json");

@@ -2,9 +2,14 @@
   do-ddns:
     image: do-ddns:latest
     container_name: do-ddns
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777
     environment:
-      - PUID=1000
-      - PGID=1000
       - TZ=America/Chicago
       - TargetDomain=example.com
       - TargetHostName=shop.example.com

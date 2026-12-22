@@ -27,6 +27,8 @@ Command-line arguments can override configuration files and environment variable
 ## Deploying with Docker
 Create a docker-compose.yml file in the target directory on your target machine. You can use example-docker-compose.yml as a reference.
 
+The image runs as the built-in non-root .NET user. The example Compose configuration removes all Linux capabilities, prevents privilege escalation, and uses a read-only root filesystem with a writable temporary directory for .NET runtime files. Outbound HTTPS and DNS resolution work with these restrictions.
+
 Build and save an image on you development machine (from project root):
 ```
 $ docker build -t do-ddns .

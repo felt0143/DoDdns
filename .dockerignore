@@ -10,6 +10,7 @@
 **/bin
 **/obj
 **/TestResults
+Tests/
 artifacts
 out
 *.tar

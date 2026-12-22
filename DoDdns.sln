@@ -5,6 +5,10 @@ VisualStudioVersion = 17.12.35521.163 d17.12
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DoDdns", "DoDdns.csproj", "{BEAF8E30-54B4-4480-8F4B-2CEDCD2CE88E}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DoDdns.Tests", "Tests\DoDdns.Tests.csproj", "{8CD83FA3-A05E-454D-8D20-0A04477B1082}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -15,8 +19,15 @@ Global
 		{BEAF8E30-54B4-4480-8F4B-2CEDCD2CE88E}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{BEAF8E30-54B4-4480-8F4B-2CEDCD2CE88E}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{BEAF8E30-54B4-4480-8F4B-2CEDCD2CE88E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{8CD83FA3-A05E-454D-8D20-0A04477B1082}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{8CD83FA3-A05E-454D-8D20-0A04477B1082}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{8CD83FA3-A05E-454D-8D20-0A04477B1082}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{8CD83FA3-A05E-454D-8D20-0A04477B1082}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{8CD83FA3-A05E-454D-8D20-0A04477B1082} = {0AB3BF05-4346-4AA6-1389-037BE0695223}
 	EndGlobalSection
 EndGlobal

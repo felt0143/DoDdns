@@ -1,0 +1,189 @@
+using DoDdns.Data;
+using DoDdns.Logic;
+using System.Net;
+using System.Net.Http.Headers;
+
+namespace DoDdns.Tests;
+
+public sealed class UpdaterTests
+{
+    private static readonly Uri IpEndpoint = new("https://ip.example.com/");
+
+    [Theory]
+    [InlineData("8.8.8.8")]
+    [InlineData(" 1.1.1.1\r\n")]
+    [InlineData("192.0.0.9")]
+    [InlineData("192.0.0.10")]
+    public async Task GetHostIp_AcceptsPublicCanonicalIpv4(string value)
+    {
+        using var client = new HttpClient(new StubHttpHandler(StubHttpHandler.Response(value)));
+
+        var address = await Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken);
+
+        Assert.Equal(value.Trim(), address.ToString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("2001:4860:4860::8888")]
+    [InlineData("::ffff:8.8.8.8")]
+    [InlineData("8.8.2056")]
+    [InlineData("008.008.008.008")]
+    [InlineData("0.0.0.0")]
+    [InlineData("10.0.0.1")]
+    [InlineData("100.64.0.1")]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.1.1")]
+    [InlineData("172.16.0.1")]
+    [InlineData("192.0.0.8")]
+    [InlineData("192.0.2.1")]
+    [InlineData("192.168.0.1")]
+    [InlineData("198.18.0.1")]
+    [InlineData("198.51.100.1")]
+    [InlineData("203.0.113.1")]
+    [InlineData("224.0.0.1")]
+    [InlineData("255.255.255.255")]
+    public async Task GetHostIp_RejectsInvalidOrNonPublicAddresses(string value)
+    {
+        using var client = new HttpClient(new StubHttpHandler(StubHttpHandler.Response(value)));
+
+        await Assert.ThrowsAsync<FormatException>(() => Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task GetTargetDomainRecord_FindsOneMatchingARecordAcrossPages()
+    {
+        using var handler = new StubHttpHandler(
+            StubHttpHandler.Response(Records("""{"id":1,"type":"A","name":"other","data":"8.8.8.8"}""", hasNext: true)),
+            StubHttpHandler.Response(Records("""{"id":2,"type":"AAAA","name":"shop","data":"::1"},{"id":3,"type":"A","name":"SHOP","data":"1.1.1.1"}""")));
+        using var client = new HttpClient(handler);
+
+        var record = await Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken);
+
+        Assert.Equal(3, record.Id);
+        Assert.Equal("1.1.1.1", record.Data);
+        Assert.Collection(handler.Requests,
+            request => Assert.Equal("?type=A&per_page=200&page=1", request.Uri.Query),
+            request => Assert.Equal("?type=A&per_page=200&page=2", request.Uri.Query));
+        Assert.All(handler.Requests, request =>
+        {
+            Assert.Equal(HttpMethod.Get, request.Method);
+            Assert.Equal("https://api.digitalocean.com/v2/domains/example.com/records", request.Uri.GetLeftPart(UriPartial.Path));
+            Assert.Equal("Bearer test-token", request.Authorization);
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetTargetDomainRecord_RejectsDuplicateRecords(bool separatePages)
+    {
+        const string first = """{"id":1,"type":"A","name":"shop","data":"8.8.8.8"}""";
+        const string second = """{"id":2,"type":"A","name":"SHOP","data":"1.1.1.1"}""";
+        using var handler = new StubHttpHandler(separatePages
+            ? [StubHttpHandler.Response(Records(first, hasNext: true)), StubHttpHandler.Response(Records(second))]
+            : [StubHttpHandler.Response(Records(first + "," + second))]);
+        using var client = new HttpClient(handler);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken));
+
+        Assert.Contains("Multiple A records", exception.Message);
+        Assert.Equal(separatePages ? 2 : 1, handler.Requests.Length);
+    }
+
+    [Fact]
+    public async Task GetTargetDomainRecord_RejectsMissingRecord()
+    {
+        using var client = new HttpClient(new StubHttpHandler(StubHttpHandler.Response(Records(""))));
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken));
+
+        Assert.Contains("No A record", exception.Message);
+    }
+
+    [Fact]
+    public async Task UpdateDomainRecord_SendsOnlyNewAddressToRecordId()
+    {
+        using var handler = new StubHttpHandler(StubHttpHandler.Response("{}"));
+        using var client = new HttpClient(handler);
+
+        await Updater.UpdateDomainRecord(client, "test-token", "example.com", new DomainRecord(42, "A", "shop", "8.8.8.8"),
+            IPAddress.Parse("1.1.1.1"), TestContext.Current.CancellationToken);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Patch, request.Method);
+        Assert.Equal("https://api.digitalocean.com/v2/domains/example.com/records/42", request.Uri.AbsoluteUri);
+        Assert.Equal("Bearer test-token", request.Authorization);
+        Assert.Equal("application/json", request.ContentType);
+        Assert.Equal("""{"data":"1.1.1.1"}""", request.Body);
+    }
+
+    [Fact]
+    public async Task RateLimit_ExplicitRetryAfterTakesPrecedenceOverQuotaReset()
+    {
+        var response = StubHttpHandler.Response("{}", HttpStatusCode.TooManyRequests);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(90));
+        response.Headers.Add("ratelimit-reset", DateTimeOffset.UtcNow.AddMinutes(15).ToUnixTimeSeconds().ToString());
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        var exception = await Assert.ThrowsAsync<HttpRetryException>(() =>
+            Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, exception.StatusCode);
+        Assert.Equal(TimeSpan.FromSeconds(90), exception.RetryAfter);
+    }
+
+    [Fact]
+    public async Task RateLimit_UsesQuotaResetWhenRetryAfterIsMissing()
+    {
+        var response = StubHttpHandler.Response("{}", HttpStatusCode.TooManyRequests);
+        response.Headers.Add("ratelimit-reset", DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds().ToString());
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        var exception = await Assert.ThrowsAsync<HttpRetryException>(() =>
+            Updater.UpdateDomainRecord(client, "test-token", "example.com", new DomainRecord(42, "A", "shop", "8.8.8.8"),
+                IPAddress.Parse("1.1.1.1"), TestContext.Current.CancellationToken));
+
+        Assert.InRange(exception.RetryAfter!.Value, TimeSpan.FromMinutes(9), TimeSpan.FromMinutes(10));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("not-an-epoch")]
+    [InlineData("9999999999999999999")]
+    public async Task RateLimit_MissingOrMalformedResetStillReportsThrottling(string? reset)
+    {
+        var response = StubHttpHandler.Response("{}", HttpStatusCode.TooManyRequests);
+        if (reset != null)
+        {
+            response.Headers.TryAddWithoutValidation("ratelimit-reset", reset);
+        }
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        var exception = await Assert.ThrowsAsync<HttpRetryException>(() =>
+            Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken));
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, exception.StatusCode);
+        Assert.Null(exception.RetryAfter);
+    }
+
+    [Fact]
+    public async Task ServiceUnavailable_UsesHttpDateRetryAfter()
+    {
+        var response = StubHttpHandler.Response("{}", HttpStatusCode.ServiceUnavailable);
+        response.Headers.RetryAfter = new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(3));
+        using var client = new HttpClient(new StubHttpHandler(response));
+
+        var exception = await Assert.ThrowsAsync<HttpRetryException>(() =>
+            Updater.GetHostIp(client, IpEndpoint, TestContext.Current.CancellationToken));
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, exception.StatusCode);
+        Assert.InRange(exception.RetryAfter!.Value, TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(3));
+    }
+
+    internal static string Records(string records, bool hasNext = false) =>
+        "{\"domain_records\":[" + records + "],\"links\":" +
+        (hasNext ? "{\"pages\":{\"next\":\"https://api.digitalocean.com/v2/domains/example.com/records?page=2\"}}" : "{}") + "}";
+}

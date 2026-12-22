@@ -1,0 +1,180 @@
+using DoDdns.Services;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using System.Net;
+using System.Net.Http.Headers;
+
+namespace DoDdns.Tests;
+
+public sealed class UpdaterServiceTests
+{
+    [Theory]
+    [InlineData("TargetDomain", null)]
+    [InlineData("TargetDomain", "https://example.com")]
+    [InlineData("TargetHostName", null)]
+    [InlineData("TargetHostName", "shop.other.com")]
+    [InlineData("TargetHostName", "notexample.com")]
+    [InlineData("DigitalOceanAccessToken", null)]
+    [InlineData("DigitalOceanAccessToken", "Bearer token")]
+    [InlineData("GetPublicIpUrl", null)]
+    [InlineData("GetPublicIpUrl", "http://ip.example.com/")]
+    [InlineData("UpdatePeriodMinutes", null)]
+    [InlineData("UpdatePeriodMinutes", "0")]
+    [InlineData("UpdatePeriodMinutes", "NaN")]
+    [InlineData("UpdatePeriodMinutes", "Infinity")]
+    [InlineData("UpdatePeriodMinutes", "0,5")]
+    [InlineData("UpdatePeriodMinutes", "100000")]
+    public void InvalidConfiguration_FailsBeforeAnyHttpRequest(string key, string? value)
+    {
+        using var handler = new StubHttpHandler();
+        using var client = new HttpClient(handler);
+        var configuration = CreateConfiguration(key, value);
+
+        var exception = Assert.ThrowsAny<ArgumentException>(() =>
+            new UpdaterService(client, NullLogger<UpdaterService>.Instance, configuration));
+
+        Assert.Equal(key, exception.ParamName);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("EXAMPLE.COM.", "@")]
+    [InlineData("Shop.Example.Com.", "shop")]
+    [InlineData("a.b.example.com", "a.b")]
+    public async Task DifferentIp_UpdatesNormalizedTargetRecord(string hostname, string recordName)
+    {
+        using var handler = new StubHttpHandler(
+            StubHttpHandler.Response("1.1.1.1"),
+            StubHttpHandler.Response(UpdaterTests.Records($$"""{"id":42,"type":"A","name":"{{recordName}}","data":"8.8.8.8"}""")),
+            StubHttpHandler.Response("{}"));
+        using var client = new HttpClient(handler);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("TargetHostName", hostname));
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            await handler.WaitForRequestsAsync(3, timeout.Token);
+            Assert.Collection(handler.Requests,
+                request =>
+                {
+                    Assert.Equal("https://ip.example.com/", request.Uri.AbsoluteUri);
+                    Assert.Null(request.Authorization);
+                },
+                request => Assert.Equal("https://api.digitalocean.com/v2/domains/example.com/records", request.Uri.GetLeftPart(UriPartial.Path)),
+                request =>
+                {
+                    Assert.Equal(HttpMethod.Patch, request.Method);
+                    Assert.Equal("https://api.digitalocean.com/v2/domains/example.com/records/42", request.Uri.AbsoluteUri);
+                    Assert.Equal("""{"data":"1.1.1.1"}""", request.Body);
+                });
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+    }
+
+    [Fact]
+    public async Task MatchingIp_SkipsPatchAndContinuesPolling()
+    {
+        using var handler = new StubHttpHandler(
+            StubHttpHandler.Response("1.1.1.1"),
+            StubHttpHandler.Response(UpdaterTests.Records("""{"id":42,"type":"A","name":"shop","data":"1.1.1.1"}""")),
+            StubHttpHandler.Response("1.1.1.1"),
+            StubHttpHandler.Response(UpdaterTests.Records("""{"id":42,"type":"A","name":"shop","data":"1.1.1.1"}""")));
+        using var client = new HttpClient(handler);
+        using var service = new UpdaterService(client, NullLogger<UpdaterService>.Instance, CreateConfiguration("UpdatePeriodMinutes", "0.005"));
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            await handler.WaitForRequestsAsync(3, timeout.Token);
+            Assert.Equal("https://ip.example.com/", handler.Requests[2].Uri.AbsoluteUri);
+            Assert.All(handler.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+    }
+
+    [Theory]
+    [InlineData(429, null, "0.005", 60)]
+    [InlineData(429, 180, "0.005", 180)]
+    [InlineData(429, 60, "15", 900)]
+    [InlineData(502, null, "0.005", 60)]
+    public async Task FailedUpdate_UsesAppropriateRetryDelayAndCanBeCancelled(int statusCode, int? retryAfterSeconds,
+        string period, int expectedDelaySeconds)
+    {
+        var response = StubHttpHandler.Response("{}", (HttpStatusCode)statusCode);
+        if (retryAfterSeconds.HasValue)
+        {
+            response.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(retryAfterSeconds.Value));
+        }
+        using var handler = new StubHttpHandler(response);
+        using var client = new HttpClient(handler);
+        var logger = new RetryLogger();
+        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", period));
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            var delay = await logger.RetryDelay.Task.WaitAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromSeconds(expectedDelaySeconds), delay);
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+
+        Assert.Single(handler.Requests);
+        Assert.True(service.ExecuteTask!.IsCompleted);
+    }
+
+    private static IConfiguration CreateConfiguration(string key, string? value)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            ["TargetDomain"] = "example.com",
+            ["TargetHostName"] = "shop.example.com",
+            ["DigitalOceanAccessToken"] = "test-token",
+            ["GetPublicIpUrl"] = "https://ip.example.com/",
+            ["UpdatePeriodMinutes"] = "15"
+        };
+        values[key] = value;
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    private static CancellationTokenSource CreateTimeout()
+    {
+        var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        return timeout;
+    }
+
+    private sealed class RetryLogger : ILogger<UpdaterService>
+    {
+        public TaskCompletionSource<TimeSpan> RetryDelay { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (state is IEnumerable<KeyValuePair<string, object?>> properties)
+            {
+                foreach (var property in properties)
+                {
+                    if (property.Key == "RetryDelay" && property.Value is TimeSpan delay)
+                    {
+                        RetryDelay.TrySetResult(delay);
+                    }
+                }
+            }
+        }
+    }
+}

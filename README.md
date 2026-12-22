@@ -24,6 +24,10 @@ After a failed update, DoDdns waits at least the configured polling interval and
 
 Command-line arguments can override configuration files and environment variables. For example, `dotnet run -- --UpdatePeriodMinutes=5` sets a five-minute update interval. Keep the access token in an environment variable or another secure configuration provider to avoid exposing it in command history or process arguments.
 
+## Running tests
+
+Run `dotnet test` from the repository root with the .NET 10 SDK. After package restore, the tests simulate HTTP responses and require no API credentials or network access.
+
 ## Deploying with Docker
 Create a docker-compose.yml file in the target directory on your target machine. You can use example-docker-compose.yml as a reference.
 

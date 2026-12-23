@@ -126,6 +126,38 @@ public sealed class UpdaterServiceTests
     }
 
     [Theory]
+    [InlineData("1.1.1.1")]
+    [InlineData("8.8.8.8")]
+    public async Task InvalidRecordId_FailsCheckWithoutUpdatingDns(string recordIp)
+    {
+        using var handler = new StubHttpHandler(StubHttpHandler.Response("1.1.1.1"),
+            StubHttpHandler.Response(UpdaterTests.Records($$"""{"id":0,"type":"A","name":"shop","data":"{{recordIp}}"}""")));
+        using var client = new HttpClient(handler);
+        var clock = new ManualTimeProvider();
+        var healthMonitor = new HealthMonitor(clock);
+        var logger = new RecordingLogger();
+        using var service = new UpdaterService(client, logger, CreateConfiguration("UpdatePeriodMinutes", "0.5"), healthMonitor, clock);
+        using var timeout = CreateTimeout();
+
+        await service.StartAsync(timeout.Token);
+        try
+        {
+            var retry = await clock.WaitForDelayAsync(timeout.Token);
+            Assert.Equal(TimeSpan.FromMinutes(1), retry.Duration);
+            Assert.Equal("unhealthy", healthMonitor.GetSnapshot().Status);
+            Assert.Null(healthMonitor.GetSnapshot().LastSuccessfulCheckUtc);
+            var log = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Error);
+            Assert.IsType<FormatException>(log.Exception);
+            Assert.Equal(2, handler.Requests.Length);
+            Assert.All(handler.Requests, request => Assert.Equal(HttpMethod.Get, request.Method));
+        }
+        finally
+        {
+            await service.StopAsync(timeout.Token);
+        }
+    }
+
+    [Theory]
     [InlineData(429, null, "0.005", 60)]
     [InlineData(429, 180, "0.005", 180)]
     [InlineData(429, 60, "15", 900)]

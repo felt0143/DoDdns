@@ -81,7 +81,13 @@ internal static class Updater
 
             if (string.IsNullOrEmpty(domainRecordsResult.Links?.Pages?.Next))
             {
-                return targetRecord ?? throw new InvalidOperationException($"No A record named '{targetName}' was found in domain '{targetDomain}'");
+                var record = targetRecord ?? throw new InvalidOperationException($"No A record named '{targetName}' was found in domain '{targetDomain}'");
+                if (record.Id <= 0)
+                {
+                    throw new FormatException($"DigitalOcean returned an invalid record ID for A record '{targetName}' in domain '{targetDomain}'. A positive integer is required");
+                }
+
+                return record;
             }
         }
 
@@ -93,6 +99,7 @@ internal static class Updater
     /// </summary>
     public static async Task UpdateDomainRecord(HttpClient httpClient, string accessToken, string targetDomain, DomainRecord domainRecord, IPAddress newIpAddress, CancellationToken cancelToken)
     {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(domainRecord.Id);
         using HttpRequestMessage request = new(HttpMethod.Patch, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records/{domainRecord.Id}");
         request.Headers.Authorization = new("Bearer", accessToken);
         PatchDomainRecordRequest patchDomainRecordRequest = new(newIpAddress.ToString());

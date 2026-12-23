@@ -3,7 +3,7 @@ Update an existing IPv4 (A) domain record managed by DigitalOcean. DoDdns suppor
 
 DoDdns compares the host's public IPv4 address to the current A record returned by the DigitalOcean API. It requests records filtered by type `A` and the fully qualified target hostname. This allows updates even when the target hostname cannot be resolved through public DNS or its cached DNS value is outdated. When the addresses differ, DoDdns sends a PATCH request containing only the new IPv4 address.
 
-The target hostname must have exactly one A record. If no A record or multiple A records match, DoDdns skips the update and logs an error.
+The target hostname must have exactly one A record with a valid, positive integer record ID. If no A record matches, multiple records match, or the matching record has an invalid ID, DoDdns fails the check, skips the update, and logs an error.
 
 DNS record lookups request up to 200 records per page and are limited to ten pages. If DigitalOcean reports additional pages, the check fails and follows the normal retry policy.
 

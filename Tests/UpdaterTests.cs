@@ -3,6 +3,7 @@ using DoDdns.Logic;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json;
 
 namespace DoDdns.Tests;
 
@@ -201,6 +202,49 @@ public sealed class UpdaterTests
             Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken));
 
         Assert.Contains("No A record", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"id\":0,")]
+    [InlineData("\"id\":-1,")]
+    public async Task GetTargetDomainRecord_RejectsMissingOrNonPositiveId(string idMember)
+    {
+        var records = Records($$"""{ {{idMember}}"type":"A","name":"shop","data":"1.1.1.1"}""");
+        using var client = new HttpClient(new StubHttpHandler(StubHttpHandler.Response(records)));
+
+        var exception = await Assert.ThrowsAsync<FormatException>(() => Updater.GetTargetDomainRecord(client, "test-token",
+            "example.com", "shop", TestContext.Current.CancellationToken));
+
+        Assert.Contains("invalid record ID", exception.Message);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"42\"")]
+    [InlineData("1.5")]
+    [InlineData("2147483648")]
+    public async Task GetTargetDomainRecord_RejectsInvalidIdRepresentation(string idValue)
+    {
+        var records = Records($$"""{"id":{{idValue}},"type":"A","name":"shop","data":"1.1.1.1"}""");
+        using var client = new HttpClient(new StubHttpHandler(StubHttpHandler.Response(records)));
+
+        await Assert.ThrowsAsync<JsonException>(() => Updater.GetTargetDomainRecord(client, "test-token",
+            "example.com", "shop", TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task UpdateDomainRecord_RejectsNonPositiveIdWithoutSendingRequest(int id)
+    {
+        using var handler = new StubHttpHandler();
+        using var client = new HttpClient(handler);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Updater.UpdateDomainRecord(client, "test-token", "example.com",
+            new DomainRecord(id, "A", "shop", "8.8.8.8"), IPAddress.Parse("1.1.1.1"), TestContext.Current.CancellationToken));
+
+        Assert.Empty(handler.Requests);
     }
 
     [Fact]

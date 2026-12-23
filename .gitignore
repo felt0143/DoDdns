@@ -402,6 +402,9 @@ FodyWeavers.xsd
 # Configuration
 **/appsettings*.json
 
+# Docker image archives
+*.tar
+
 # Local configuration and API credentials
 **/.env
 **/.env.*

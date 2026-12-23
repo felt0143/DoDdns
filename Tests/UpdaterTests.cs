@@ -135,8 +135,8 @@ public sealed class UpdaterTests
         Assert.Equal(3, record.Id);
         Assert.Equal("1.1.1.1", record.Data);
         Assert.Collection(handler.Requests,
-            request => Assert.Equal("?type=A&per_page=200&page=1", request.Uri.Query),
-            request => Assert.Equal("?type=A&per_page=200&page=2", request.Uri.Query));
+            request => Assert.Equal("?type=A&name=shop.example.com&per_page=200&page=1", request.Uri.Query),
+            request => Assert.Equal("?type=A&name=shop.example.com&per_page=200&page=2", request.Uri.Query));
         Assert.All(handler.Requests, request =>
         {
             Assert.Equal(HttpMethod.Get, request.Method);

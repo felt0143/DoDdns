@@ -77,7 +77,7 @@ public sealed class UpdaterServiceTests
                     Assert.Equal("https://ip.example.com/", request.Uri.AbsoluteUri);
                     Assert.Null(request.Authorization);
                 },
-                request => Assert.Equal("https://api.digitalocean.com/v2/domains/example.com/records", request.Uri.GetLeftPart(UriPartial.Path)),
+                request => Assert.Equal($"https://api.digitalocean.com/v2/domains/example.com/records?type=A&name={hostname.TrimEnd('.').ToLowerInvariant()}&per_page=200&page=1", request.Uri.AbsoluteUri),
                 request =>
                 {
                     Assert.Equal(HttpMethod.Patch, request.Method);

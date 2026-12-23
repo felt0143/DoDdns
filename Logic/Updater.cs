@@ -60,10 +60,11 @@ internal static class Updater
     public static async Task<DomainRecord> GetTargetDomainRecord(HttpClient httpClient, string accessToken, string targetDomain, string targetName, CancellationToken cancelToken)
     {
         DomainRecord? targetRecord = null;
+        var fullyQualifiedName = targetName == "@" ? targetDomain : $"{targetName}.{targetDomain}";
 
         for (var page = 1; ; page++)
         {
-            using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records?type=A&per_page=200&page={page}");
+            using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records?type=A&name={Uri.EscapeDataString(fullyQualifiedName)}&per_page=200&page={page}");
             request.Headers.Authorization = new("Bearer", accessToken);
             var responseText = await ReadResponse(httpClient, request, DomainRecordsResponseLimit, cancelToken);
             var domainRecordsResult = JsonSerializer.Deserialize<DomainRecordsResponse>(responseText) ?? throw new Exception("Failed to deserialize DomainRecordsResult");

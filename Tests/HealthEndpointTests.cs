@@ -1,6 +1,5 @@
 using DoDdns.Services;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Diagnostics;
@@ -18,7 +17,7 @@ public sealed class HealthEndpointTests
         var clock = new ManualTimeProvider();
         var monitor = new HealthMonitor(clock);
         var builder = WebApplication.CreateSlimBuilder();
-        builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+        HealthEndpoint.ConfigureBinding(builder, 0);
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(monitor);
         await using var host = builder.Build();
@@ -52,6 +51,30 @@ public sealed class HealthEndpointTests
         var recovery = clock.GetUtcNow();
         await AssertHealthAsync(client, address.Port, HttpStatusCode.OK,
             new HealthSnapshot("healthy", recovery, recovery, 0), timeout.Token);
+    }
+
+    [Theory]
+    [InlineData("--Kestrel:Endpoints:External:Url=http://0.0.0.0:0")]
+    [InlineData("--urls=http://0.0.0.0:0", "--preferHostingUrls=true")]
+    [InlineData("--http_ports=8081", "--preferHostingUrls=true")]
+    public async Task HealthEndpointBinding_IgnoresConfiguredExternalListeners(params string[] args)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        HealthEndpoint.ConfigureBinding(builder, 0);
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton(new HealthMonitor(TimeProvider.System));
+        await using var host = builder.Build();
+        HealthEndpoint.Map(host);
+
+        using var timeout = CreateTimeout();
+        await host.StartAsync(timeout.Token);
+
+        var address = new Uri(Assert.Single(host.Urls));
+        Assert.Equal(Uri.UriSchemeHttp, address.Scheme);
+        Assert.Equal(IPAddress.Loopback.ToString(), address.Host);
+        using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = address };
+        using var response = await client.GetAsync("/health", timeout.Token);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
     }
 
     [Fact]

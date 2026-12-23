@@ -1,6 +1,5 @@
 ﻿using DoDdns.Services;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -37,7 +36,7 @@ using HttpClient httpClient = new(new SocketsHttpHandler
 {
     PooledConnectionLifetime = TimeSpan.FromMinutes(5)
 });
-builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, healthPort));
+HealthEndpoint.ConfigureBinding(builder, healthPort);
 
 builder.Logging.ClearProviders();
 builder.Logging.AddConsole();

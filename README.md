@@ -37,7 +37,7 @@ The service uses .NET structured console logging. Successful checks and DNS upda
 
 ## Health monitoring
 
-The service exposes a JSON health endpoint at `http://127.0.0.1:8080/health`. Set the optional `HealthPort` configuration value to use another port. The endpoint listens on the loopback interface. Running the application outside Docker requires the .NET 10 ASP.NET Core runtime (included with the .NET 10 SDK).
+The service exposes a JSON health endpoint at `http://127.0.0.1:8080/health`. Set the optional `HealthPort` configuration value to use another port. The endpoint binds exclusively to the IPv4 loopback interface. ASP.NET Core hosting URL and port settings and Kestrel configuration are ignored for endpoint binding. Running the application outside Docker requires the .NET 10 ASP.NET Core runtime (included with the .NET 10 SDK).
 
 The response reports `status`, `lastCheckUtc`, `lastSuccessfulCheckUtc`, and `consecutiveFailures`. The timestamps are UTC and are `null` until the corresponding check has completed. Consecutive failures reset to zero after a successful check. A successful check includes confirming that the existing DNS record already matches the public IP address.
 

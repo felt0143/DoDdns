@@ -1,7 +1,6 @@
 ﻿using DoDdns.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -50,12 +49,7 @@ builder.Services.AddHostedService<UpdaterService>();
 
 await using var host = builder.Build();
 
-host.MapGet("/health", (HealthMonitor healthMonitor) =>
-{
-    var snapshot = healthMonitor.GetSnapshot();
-    return Results.Json(snapshot, statusCode: snapshot.Status == "healthy"
-        ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
-});
+HealthEndpoint.Map(host);
 
 await host.RunAsync();
 return 0;

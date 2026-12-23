@@ -49,7 +49,7 @@ The Docker image probes the endpoint every 30 seconds with a five-minute startup
 
 ## Running tests
 
-Run `dotnet test` from the repository root with the .NET 10 SDK. After package restore, the tests simulate HTTP responses and require no API credentials or network access.
+Run `dotnet test` from the repository root with the .NET 10 SDK. After package restore, the tests require no API credentials or external network access. Updater tests simulate HTTP responses, and health integration tests use a loopback HTTP server and launch the health-check command in a separate process.
 
 ## Deploying with Docker
 Create a docker-compose.yml file in the target directory on your target machine. You can use example-docker-compose.yml as a reference.

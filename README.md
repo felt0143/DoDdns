@@ -5,6 +5,8 @@ DoDdns compares the host's public IPv4 address to the current A record returned 
 
 The target hostname must have exactly one A record. If multiple A records match, DoDdns skips the update and logs an error.
 
+DNS record lookups are limited to ten pages. If DigitalOcean reports additional pages, the check fails and follows the normal retry policy.
+
 The public IP endpoint must use an absolute HTTPS URL and return a publicly routable IPv4 address in dotted-decimal notation. DoDdns rejects invalid endpoint URLs at startup, as well as malformed responses and private, shared, loopback, link-local, documentation, multicast, and other non-public addresses.
 
 HTTP response bodies are limited to 1 KiB for public IP lookups, 1 MiB per page of DNS records, and 64 KiB for DNS record updates. Oversized responses trigger the usual retry behavior. The HTTP request timeout covers reading the response body as well as receiving the response headers.

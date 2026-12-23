@@ -148,6 +148,34 @@ public sealed class UpdaterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task GetTargetDomainRecord_EnforcesPageLimit(bool hasMorePages)
+    {
+        var responses = Enumerable.Range(1, 9)
+            .Select(_ => StubHttpHandler.Response(Records("", hasNext: true)))
+            .Append(StubHttpHandler.Response(Records("""{"id":42,"type":"A","name":"shop","data":"1.1.1.1"}""", hasNext: hasMorePages)))
+            .ToArray();
+        using var handler = new StubHttpHandler(responses);
+        using var client = new HttpClient(handler);
+
+        if (hasMorePages)
+        {
+            var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken));
+            Assert.Contains("exceeded the limit of 10 pages", exception.Message);
+        }
+        else
+        {
+            var record = await Updater.GetTargetDomainRecord(client, "test-token", "example.com", "shop", TestContext.Current.CancellationToken);
+            Assert.Equal(42, record.Id);
+        }
+
+        Assert.Equal(10, handler.Requests.Length);
+        Assert.Equal("?type=A&name=shop.example.com&per_page=200&page=10", handler.Requests[^1].Uri.Query);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task GetTargetDomainRecord_RejectsDuplicateRecords(bool separatePages)
     {
         const string first = """{"id":1,"type":"A","name":"shop","data":"8.8.8.8"}""";

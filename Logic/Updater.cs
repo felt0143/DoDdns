@@ -10,6 +10,7 @@ internal static class Updater
 {
     private const int PublicIpResponseLimit = 1024;
     private const int DomainRecordsResponseLimit = 1024 * 1024; // Up to 200 records per page.
+    private const int MaximumDomainRecordPages = 10;
     private const int PatchResponseLimit = 64 * 1024;
 
     // Non-globally reachable ranges from the IANA IPv4 Special-Purpose Address Registry, plus multicast.
@@ -62,7 +63,7 @@ internal static class Updater
         DomainRecord? targetRecord = null;
         var fullyQualifiedName = targetName == "@" ? targetDomain : $"{targetName}.{targetDomain}";
 
-        for (var page = 1; ; page++)
+        for (var page = 1; page <= MaximumDomainRecordPages; page++)
         {
             using HttpRequestMessage request = new(HttpMethod.Get, $"https://api.digitalocean.com/v2/domains/{targetDomain}/records?type=A&name={Uri.EscapeDataString(fullyQualifiedName)}&per_page=200&page={page}");
             request.Headers.Authorization = new("Bearer", accessToken);
@@ -83,6 +84,8 @@ internal static class Updater
                 return targetRecord ?? throw new InvalidOperationException($"No A record named '{targetName}' was found in domain '{targetDomain}'");
             }
         }
+
+        throw new InvalidOperationException($"DNS record lookup for '{fullyQualifiedName}' exceeded the limit of {MaximumDomainRecordPages} pages");
     }
 
     /// <summary>
